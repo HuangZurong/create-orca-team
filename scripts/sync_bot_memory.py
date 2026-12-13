@@ -119,16 +119,31 @@ def normalize_fact_key(fact: str) -> str:
     return s
 
 
-def find_duplicates(facts: list[str]) -> list[str]:
-    seen: set[str] = set()
-    dups: list[str] = []
+def classify_duplicates(facts: list[str]) -> tuple[list[str], list[str]]:
+    """
+    区分两类重复：
+    - variant_dups：规范化后重复但原文不同（如 `规则A` vs `**规则A**`），可直接 forget 变体副本，不伤原文。
+    - exact_dups：字面一字不差重复，直接 forget 会连同保留项一并删除，默认仅告警不自动删（加 --include-exact 才删）。
+    """
+    seen_norm: dict[str, str] = {}
+    variant_dups: list[str] = []
+    exact_dups: list[str] = []
     for fact in facts:
         key = normalize_fact_key(fact)
-        if key in seen:
-            dups.append(fact)
+        if key in seen_norm:
+            if seen_norm[key] == fact:
+                if fact not in exact_dups:
+                    exact_dups.append(fact)
+            else:
+                variant_dups.append(fact)
         else:
-            seen.add(key)
-    return dups
+            seen_norm[key] = fact
+    return variant_dups, exact_dups
+
+
+def find_duplicates(facts: list[str]) -> list[str]:
+    variant_dups, exact_dups = classify_duplicates(facts)
+    return variant_dups + exact_dups
 
 
 def run_audit(prefix: str | None) -> int:
@@ -219,7 +234,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bot", help="目标 Bot 名称（需与 Orca 内一致）")
     parser.add_argument("--memory-file", help="显式指定 MEMORY.md 路径（自动定位失败时使用）")
     parser.add_argument("--match", help="按正则表达式匹配需要遗忘的记忆行")
-    parser.add_argument("--dedupe", action="store_true", help="检测并遗忘 MEMORY.md 中的重复条目")
+    parser.add_argument("--dedupe", action="store_true", help="检测并遗忘 MEMORY.md 中的格式变体重复条目")
+    parser.add_argument(
+        "--include-exact",
+        action="store_true",
+        help="配合 --dedupe 使用：允许一并遗忘完全字面重复的条目（注意：forget 会删光所有相同行，需随后补回 1 条）",
+    )
     parser.add_argument("--dry-run", action="store_true", help="只预览命中条目，不调用 orca forget")
     args = parser.parse_args(argv)
 
@@ -235,7 +255,18 @@ def main(argv: list[str] | None = None) -> int:
     facts = parse_memory_facts(mem_path)
     targets: list[str] = []
     if args.dedupe:
-        targets.extend(find_duplicates(facts))
+        variant_dups, exact_dups = classify_duplicates(facts)
+        targets.extend(variant_dups)
+        if exact_dups:
+            if args.include_exact:
+                targets.extend(exact_dups)
+            else:
+                print(
+                    f"[{args.bot}] ⚠️ 检测到 {len(exact_dups)} 组完全字面重复 [EXACT-DUP]，"
+                    "为防 `orca bot memory forget` 误删全部副本已默认跳过（如需全忘再补 1 条，请加 --include-exact）："
+                )
+                for ex in exact_dups:
+                    print(f"    - [EXACT-DUP] {ex[:90]}")
     if args.match:
         rx = re.compile(args.match, re.IGNORECASE)
         for fact in facts:

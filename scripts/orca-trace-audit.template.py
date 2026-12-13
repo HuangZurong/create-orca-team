@@ -35,6 +35,7 @@ QUIET_START_HM = (__QUIET_START_H__, __QUIET_START_M__)
 QUIET_END_HM = (__QUIET_END_H__, __QUIET_END_M__)
 QUICKWINS_REL_PATH = "__QUICKWINS_REL_PATH__"
 PROJECT_REPO_KEYWORDS = __PROJECT_REPO_KEYWORDS__
+PROJECT_EXACT_PATHS = __PROJECT_EXACT_PATHS__
 
 
 def ro_connect(db_path: Path) -> sqlite3.Connection | None:
@@ -79,8 +80,19 @@ def age_str(ts: dt.datetime | None, now: dt.datetime) -> str:
 def is_project_worktree(wt: str | None) -> bool:
     if not wt:
         return False
-    low = wt.lower().replace("\\", "/")
-    return any(k.lower() in low for k in PROJECT_REPO_KEYWORDS)
+    raw = str(wt).strip()
+    if "::" in raw:
+        raw = raw.split("::", 1)[1]
+    norm = raw.replace("\\", "/").rstrip("/").lower()
+    if not norm:
+        return False
+    for ep in PROJECT_EXACT_PATHS:
+        ep_norm = ep.replace("\\", "/").rstrip("/").lower()
+        if ep_norm and (norm == ep_norm or norm.startswith(ep_norm + "/")):
+            return True
+    segs = [s for s in norm.split("/") if s]
+    kw_set = {k.lower() for k in PROJECT_REPO_KEYWORDS if k}
+    return any(seg in kw_set for seg in segs)
 
 
 def load_bot_maps(appdata: Path) -> tuple[dict[str, str], dict[str, str], set[str]]:
@@ -224,7 +236,7 @@ def run_precheck(appdata: Path, now: dt.datetime, cooldown_min: int = 30, dry_ru
             for num, owner_id, st, title, upd in con_items.execute(
                 "SELECT number, owner_bot_id, status, title, updated_at FROM items WHERE status IN ('working', 'needs_you')"
             ).fetchall():
-                if proj_bot_ids and owner_id not in proj_bot_ids:
+                if owner_id not in proj_bot_ids:
                     continue
                 ts = parse_ts(upd)
                 if not ts:
@@ -308,7 +320,7 @@ def run_precheck(appdata: Path, now: dt.datetime, cooldown_min: int = 30, dry_ru
             ).fetchall():
                 fsid = extract_session_id(from_h)
                 tsid = extract_session_id(to_h)
-                if proj_sessions and fsid not in proj_sessions and tsid not in proj_sessions:
+                if fsid not in proj_sessions and tsid not in proj_sessions:
                     continue
                 ts = parse_ts(c_at)
                 if ts:
@@ -393,9 +405,11 @@ def main() -> int:
             all_rows = con_items.execute(
                 "SELECT number, owner_bot_id, status, title, updated_at FROM items"
             ).fetchall()
-            proj_rows = [r for r in all_rows if not proj_bot_ids or r[1] in proj_bot_ids]
+            proj_rows = [r for r in all_rows if r[1] in proj_bot_ids]
             st_cnt = collections.Counter(r[2] for r in proj_rows)
             open_rows = [r for r in proj_rows if r[2] not in ("done", "canceled", "cancelled")]
+            if not proj_bot_ids:
+                print(f"- （提示：本机 Orca 尚未发现带前缀 `{PROJECT_PREFIX}` 的 Bot，本项目 Items 为 0）")
             print(f"- **本项目 Bot Items**：{dict(st_cnt)}（未闭环 **{len(open_rows)}** 件）")
             for num, oid, st, title, upd in sorted(open_rows, key=lambda x: str(x[4] or ""), reverse=True):
                 owner = bot_names.get(oid, str(oid)[:8])
@@ -436,8 +450,7 @@ def main() -> int:
                 ).fetchall()
                 if (cutoff is None or (parse_ts(m[5]) and parse_ts(m[5]) >= cutoff))
                 and (
-                    not proj_sessions
-                    or extract_session_id(m[1]) in proj_sessions
+                    extract_session_id(m[1]) in proj_sessions
                     or extract_session_id(m[2]) in proj_sessions
                 )
             ]

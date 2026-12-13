@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import importlib.util
+import json
 import py_compile
 import re
 import subprocess
@@ -30,7 +32,50 @@ def run_py(script: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def load_module_from_path(mod_name: str, file_path: Path):
+    spec = importlib.util.spec_from_file_location(mod_name, str(file_path))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 class TestOrcaTeamTemplate(unittest.TestCase):
+    def test_check_flag_validates_all_presets_and_rejects_bad_configs(self) -> None:
+        for name, preset_path, _ in PRESETS:
+            with self.subTest(preset=name):
+                res = run_py(RENDER_SCRIPT, "--config", str(preset_path), "--check")
+                self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+                self.assertIn("[CHECK OK]", res.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_cfg = {
+                "project": {"name": "Bad", "slug": "bad", "prefix": "【BD】", "repo_path": "D:/tmp/bad"},
+                "staff_bots": [
+                    {"key": "manager", "folder": "bd-mgr", "name": "NoPrefixManager", "enabled": True},
+                ],
+                "lines": [],
+            }
+            p = Path(tmp) / "bad.json"
+            p.write_text(json.dumps(bad_cfg), encoding="utf-8")
+            res = run_py(RENDER_SCRIPT, "--config", str(p), "--check")
+            self.assertNotEqual(res.returncode, 0, "must reject bot missing project prefix")
+
+            dup_wt_cfg = {
+                "project": {"name": "Bad2", "slug": "bad2", "prefix": "【B2】", "repo_path": "D:/tmp/bad2"},
+                "staff_bots": [
+                    {"key": "manager", "folder": "b2-mgr", "name": "【B2】Manager", "enabled": True},
+                ],
+                "lines": [
+                    {"id": "a", "worktree": "D:/tmp/same"},
+                    {"id": "b", "worktree": "D:/tmp/same/"},
+                ],
+            }
+            p2 = Path(tmp) / "dup_wt.json"
+            p2.write_text(json.dumps(dup_wt_cfg), encoding="utf-8")
+            res2 = run_py(RENDER_SCRIPT, "--config", str(p2), "--check")
+            self.assertNotEqual(res2.returncode, 0, "must reject two lines sharing one worktree")
+
     def test_dry_run_writes_zero_files_for_all_presets(self) -> None:
         for name, preset_path, _ in PRESETS:
             with self.subTest(preset=name):
@@ -41,7 +86,7 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                     self.assertFalse(out_dir.exists(), "dry-run must not create target directory or files")
                     self.assertIn("[DRY-RUN]", res.stdout)
 
-    def test_render_all_presets_and_verify_audit_script(self) -> None:
+    def test_render_all_presets_governance_alignment_and_audit_script(self) -> None:
         placeholder_rx = re.compile(r"__[A-Z0-9_]{3,}__")
         for name, preset_path, expected_folders in PRESETS:
             with self.subTest(preset=name):
@@ -58,12 +103,28 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                         "docs/orchestration/BACKLOG.md",
                         "docs/orchestration/REGRESSION-SUITE.md",
                         "docs/orchestration/BOOTSTRAP-ORCA.md",
+                        "docs/orchestration/reports/.gitkeep",
+                        "docs/orchestration/reports/evidence/.gitkeep",
                         "docs/开发计划/顺手微优化池.md",
                         "docs/orchestration/scripts/orca-trace-audit.py",
                     ]
                     for rel in expected_docs:
                         p = out_dir / rel
                         self.assertTrue(p.exists(), f"missing rendered file: {rel}")
+
+                    # Governance SSOT alignment checks (3A single-writer + 4A QA-before-CR + UI_IMPACT)
+                    readme_txt = (out_dir / "docs/orchestration/README.md").read_text(encoding="utf-8")
+                    staff_txt = (out_dir / "docs/orchestration/STAFF-BOTS.md").read_text(encoding="utf-8")
+                    backlog_txt = (out_dir / "docs/orchestration/BACKLOG.md").read_text(encoding="utf-8")
+                    bootstrap_txt = (out_dir / "docs/orchestration/BOOTSTRAP-ORCA.md").read_text(encoding="utf-8")
+                    self.assertIn("先验货再终审", readme_txt)
+                    self.assertIn("UI_IMPACT: none | yes", staff_txt)
+                    self.assertIn("3A 单写者铁律", backlog_txt)
+                    # PowerShell prompt must use single-quoted literal with no backtick expansion hazards
+                    self.assertIn("--prompt '", bootstrap_txt)
+                    for line in bootstrap_txt.splitlines():
+                        if line.startswith("orca automations create"):
+                            self.assertNotIn("`", line, f"backtick found in PowerShell command: {line}")
 
                     for folder in expected_folders:
                         self.assertTrue((out_dir / "docs/orchestration/bot-profiles" / folder / "SOUL.md").exists())
@@ -73,14 +134,13 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                     audit_src = audit_py.read_text(encoding="utf-8")
                     self.assertEqual(placeholder_rx.findall(audit_src), [], "leftover placeholders in rendered audit script")
 
-                    # Syntax compile check
                     py_compile.compile(str(audit_py), doraise=True)
 
-                    # Quick-wins precheck should exit 1 when pool is empty
+                    # Quick-wins precheck exits 1 when pool is empty
                     qw_empty = run_py(audit_py, "--quickwins-precheck")
                     self.assertEqual(qw_empty.returncode, 1, msg=qw_empty.stdout + qw_empty.stderr)
 
-                    # Add a real QW-001 item and verify quickwins-precheck exits 0
+                    # Add QW-001 row and verify quickwins-precheck exits 0
                     pool_file = out_dir / "docs/开发计划/顺手微优化池.md"
                     pool_txt = pool_file.read_text(encoding="utf-8")
                     pool_txt = pool_txt.replace(
@@ -91,6 +151,37 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                     qw_nonempty = run_py(audit_py, "--quickwins-precheck")
                     self.assertEqual(qw_nonempty.returncode, 0, msg=qw_nonempty.stdout + qw_nonempty.stderr)
                     self.assertIn("QW-001", qw_nonempty.stdout)
+
+    def test_multi_project_isolation_worktree_matcher_and_zero_bleed(self) -> None:
+        preset_path = TEMPLATE_ROOT / "presets" / "flagship.yaml"
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "flagship-desktop"
+            res = run_py(RENDER_SCRIPT, "--config", str(preset_path), "--target", str(out_dir))
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+            audit_py = out_dir / "docs/orchestration/scripts/orca-trace-audit.py"
+            mod = load_module_from_path("rendered_flagship_audit", audit_py)
+
+            # Generic directory names like 'app' or 'agent' must NEVER pollute PROJECT_REPO_KEYWORDS
+            self.assertNotIn("app", mod.PROJECT_REPO_KEYWORDS)
+            self.assertNotIn("agent", mod.PROJECT_REPO_KEYWORDS)
+
+            # Positive matches (including Orca's <uuid>::<abs_path> format)
+            self.assertTrue(mod.is_project_worktree(f"54c96010::{out_dir.as_posix()}"))
+            self.assertTrue(mod.is_project_worktree("54c96010::C:/Users/you/orca/workspaces/flagship-desktop/feat-1"))
+            self.assertTrue(mod.is_project_worktree("54c96010::C:/Users/you/worktrees/flagship/app"))
+            self.assertTrue(mod.is_project_worktree("17068654::D:/workspace/code/flagship-server"))
+            self.assertTrue(mod.is_project_worktree("3dfe166d::D:/workspace/code/flagship-ai"))
+
+            # Negative matches (other projects with generic names like app/agent must NOT match)
+            self.assertFalse(mod.is_project_worktree("d8b3d68f::C:/Users/you/orca/workspaces/intelligent-analysis/bug-77"))
+            self.assertFalse(mod.is_project_worktree("99999999::C:/Users/you/orca/workspaces/other-proj/app"))
+            self.assertFalse(mod.is_project_worktree("88888888::C:/Users/you/AppData/Local/other/agent"))
+            self.assertFalse(mod.is_project_worktree("77777777::D:/workspace/code/unrelated-app"))
+
+            # Running --precheck --dry-run on a brand-new prefix with 0 bots on this machine MUST NOT bleed other projects
+            pre = run_py(audit_py, "--precheck", "--dry-run")
+            self.assertEqual(pre.returncode, 1, msg=f"uncreated project bled alerts from other projects: {pre.stdout}")
 
     def test_rerender_preserves_mutable_ledgers_unless_forced(self) -> None:
         preset_path = TEMPLATE_ROOT / "presets" / "lite.yaml"
@@ -114,21 +205,35 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertNotIn("USER_CUSTOM_BACKLOG", backlog.read_text(encoding="utf-8"))
             self.assertNotIn("USER_CUSTOM_POOL", pool.read_text(encoding="utf-8"))
 
-    def test_sync_bot_memory_dedupe_and_match_dry_run(self) -> None:
+    def test_sync_bot_memory_variant_vs_exact_dup_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             mem = Path(tmp) / "MEMORY.md"
             mem.write_text(
                 "# Test MEMORY\n\n"
                 "- 唯一规则 A\n"
                 "- **唯一规则 A**\n"
+                "- 完全字面重复行\n"
+                "- 完全字面重复行\n"
                 "- 旧服务器地址 10.0.0.1 已废弃\n",
                 encoding="utf-8",
             )
+            # Default --dedupe must forget only the format variant and skip [EXACT-DUP] to prevent wiping both copies
             r_dedupe = run_py(
                 SYNC_MEMORY_SCRIPT, "--bot", "【TEST】Manager", "--memory-file", str(mem), "--dedupe", "--dry-run"
             )
             self.assertEqual(r_dedupe.returncode, 0, msg=r_dedupe.stderr + r_dedupe.stdout)
+            self.assertIn("[EXACT-DUP]", r_dedupe.stdout)
             self.assertIn("命中 1 条待遗忘记忆", r_dedupe.stdout)
+
+            # With --include-exact it includes both variant and exact duplicate
+            r_inc = run_py(
+                SYNC_MEMORY_SCRIPT,
+                "--bot", "【TEST】Manager",
+                "--memory-file", str(mem),
+                "--dedupe", "--include-exact", "--dry-run",
+            )
+            self.assertEqual(r_inc.returncode, 0, msg=r_inc.stderr + r_inc.stdout)
+            self.assertIn("命中 2 条待遗忘记忆", r_inc.stdout)
 
             r_match = run_py(
                 SYNC_MEMORY_SCRIPT, "--bot", "【TEST】Manager", "--memory-file", str(mem), "--match", "10\\.0\\.0\\.1", "--dry-run"
@@ -137,13 +242,12 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertIn("旧服务器地址", r_match.stdout)
 
     def test_no_private_project_leakage_in_template_repo(self) -> None:
-        # Ensure template repo contains zero private credentials, hostnames, or project-specific identifiers
         forbidden_tokens = [
             "cpolar.cn",
             "192.168.10.68",
             "WIN-A0RFJV2MGJK",
             "开店啦",
-            "Commergent-Server",
+            "Commergent",
             "【CG】",
         ]
         for path in TEMPLATE_ROOT.rglob("*"):

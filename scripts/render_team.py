@@ -7,8 +7,10 @@ Orca 多 Agent 团队模板渲染器（跨项目通用）。
   2. docs/开发计划/顺手微优化池.md
   3. docs/orchestration/scripts/orca-trace-audit.py（项目隔离只读审计 + 5 分钟零 Token 看门狗 + 每日微优化预检）
   4. docs/orchestration/bot-profiles/<folder>/{SOUL.md,MEMORY.md}
+  5. docs/orchestration/reports/.gitkeep 与证据目录占位文件
 
 用法：
+  python scripts/render_team.py --config presets/standard.yaml --check
   python scripts/render_team.py --config presets/standard.yaml --target D:/path/to/repo --dry-run
   python scripts/render_team.py --config D:/path/to/repo/team.yaml
   python scripts/render_team.py --config D:/path/to/repo/team.yaml --sync-bots --setup-automations
@@ -34,6 +36,13 @@ MUTABLE_LEDGER_PATHS = {
     "docs/orchestration/BACKLOG.md",
     "docs/orchestration/REGRESSION-SUITE.md",
     QUICKWINS_REL_PATH,
+}
+
+# 禁止用作跨项目 worktree 片段匹配词的泛用目录名（避免多项目串扰）
+GENERIC_SEGMENT_STOPWORDS = {
+    "app", "agent", "web", "api", "core", "src", "server", "client",
+    "frontend", "backend", "main", "master", "dev", "worktrees", "workspaces",
+    "code", "repo", "project", "desktop", "mobile", "service", "services",
 }
 
 
@@ -76,13 +85,16 @@ def normalize_and_validate(cfg: dict[str, Any], target_override: str | None) -> 
     slug = str(proj["slug"]).strip()
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", slug):
         raise ValueError(f"project.slug 只能包含字母/数字/-/_: {slug!r}")
+    prefix = str(proj["prefix"]).strip()
+    if len(prefix) < 2:
+        raise ValueError(f"project.prefix 过短（至少 2 字符以确保多项目隔离）: {prefix!r}")
 
     repo_path = str(target_override or proj["repo_path"]).strip().replace("\\", "/")
     norm_proj = {
         "name": str(proj["name"]).strip(),
         "brand": str(proj.get("brand") or proj["name"]).strip(),
         "slug": slug,
-        "prefix": str(proj["prefix"]).strip(),
+        "prefix": prefix,
         "group_name": str(proj.get("group_name") or f"【{proj['name']}】Dev").strip(),
         "repo_path": repo_path,
         "main_branch": str(proj.get("main_branch") or "main").strip(),
@@ -105,6 +117,8 @@ def normalize_and_validate(cfg: dict[str, Any], target_override: str | None) -> 
     if not isinstance(staff_raw, list) or not staff_raw:
         raise ValueError("staff_bots 必须是非空列表")
     staff_bots: list[dict[str, Any]] = []
+    seen_folders: set[str] = set()
+    seen_names: set[str] = set()
     for item in staff_raw:
         if not isinstance(item, dict):
             continue
@@ -115,20 +129,39 @@ def normalize_and_validate(cfg: dict[str, Any], target_override: str | None) -> 
         name = str(item.get("name") or "").strip()
         if not key or not folder or not name:
             raise ValueError(f"staff_bots 条目缺少 key/folder/name: {item!r}")
+        if folder in seen_folders:
+            raise ValueError(f"Bot 目录名 folder 重复: {folder!r}")
+        if name in seen_names:
+            raise ValueError(f"Bot 名称重复: {name!r}")
+        if prefix not in name:
+            raise ValueError(f"Bot 名称 {name!r} 必须包含项目隔离前缀 {prefix!r}")
+        seen_folders.add(folder)
+        seen_names.add(name)
         staff_bots.append({"key": key, "folder": folder, "name": name, "enabled": True})
 
     if not any(b["key"] == "manager" for b in staff_bots):
         raise ValueError("staff_bots 中必须至少启用一个 key=manager 的总控 Bot")
 
     lines: list[dict[str, Any]] = []
+    seen_line_ids: set[str] = set()
+    seen_worktrees: set[str] = set()
     for item in (cfg.get("lines") or []):
         if not isinstance(item, dict):
             continue
+        lid = str(item.get("id") or "core").strip()
+        wt = str(item.get("worktree") or repo_path).strip().replace("\\", "/")
+        wt_norm = wt.rstrip("/").lower()
+        if lid in seen_line_ids:
+            raise ValueError(f"开发线 id 重复: {lid!r}")
+        if wt_norm in seen_worktrees:
+            raise ValueError(f"多条开发线共用同一 worktree 目录（违反单目录单写者）: {wt!r}")
+        seen_line_ids.add(lid)
+        seen_worktrees.add(wt_norm)
         lines.append({
-            "id": str(item.get("id") or "core").strip(),
-            "name": str(item.get("name") or item.get("id") or "Core线").strip(),
-            "branch": str(item.get("branch") or f"dev-{norm_proj['version']}-Core").strip(),
-            "worktree": str(item.get("worktree") or repo_path).strip().replace("\\", "/"),
+            "id": lid,
+            "name": str(item.get("name") or lid).strip(),
+            "branch": str(item.get("branch") or f"dev-{norm_proj['version']}-{lid}").strip(),
+            "worktree": wt,
             "scope": str(item.get("scope") or "核心业务开发与单元测试").strip(),
             "whitelist": [str(x).strip() for x in (item.get("whitelist") or []) if str(x).strip()],
             "forbidden": [str(x).strip() for x in (item.get("forbidden") or []) if str(x).strip()],
@@ -139,11 +172,24 @@ def normalize_and_validate(cfg: dict[str, Any], target_override: str | None) -> 
     for item in (cfg.get("external_repos") or []):
         if not isinstance(item, dict):
             continue
+        folder = str(item.get("folder") or "").strip()
+        name = str(item.get("name") or "").strip()
+        epath = str(item.get("repo_path") or "").strip().replace("\\", "/")
+        if not folder or not name or not epath:
+            raise ValueError(f"external_repos 条目缺少 folder/name/repo_path: {item!r}")
+        if folder in seen_folders:
+            raise ValueError(f"Bot 目录名 folder 重复: {folder!r}")
+        if name in seen_names:
+            raise ValueError(f"Bot 名称重复: {name!r}")
+        if prefix not in name:
+            raise ValueError(f"外部仓 Bot 名称 {name!r} 必须包含项目隔离前缀 {prefix!r}")
+        seen_folders.add(folder)
+        seen_names.add(name)
         ext_repos.append({
-            "key": str(item.get("key") or "").strip(),
-            "folder": str(item.get("folder") or "").strip(),
-            "name": str(item.get("name") or "").strip(),
-            "repo_path": str(item.get("repo_path") or "").strip().replace("\\", "/"),
+            "key": str(item.get("key") or folder).strip(),
+            "folder": folder,
+            "name": name,
+            "repo_path": epath,
             "branch": str(item.get("branch") or "main").strip(),
             "scope": str(item.get("scope") or "独立外部仓开发与测试服联调").strip(),
             "gates": [str(x).strip() for x in (item.get("gates") or []) if str(x).strip()],
@@ -153,7 +199,7 @@ def normalize_and_validate(cfg: dict[str, Any], target_override: str | None) -> 
     qa_mode = {
         "type": str(qa_raw.get("type") or "web_or_cli").strip(),
         "cdp_port": qa_raw.get("cdp_port"),
-        "evidence_dir": str(qa_raw.get("evidence_dir") or "docs/orchestration/reports/evidence").strip(),
+        "evidence_dir": str(qa_raw.get("evidence_dir") or "docs/orchestration/reports/evidence").strip().strip("/"),
     }
 
     auto_raw = cfg.get("automations") or {}
@@ -192,18 +238,35 @@ def staff_by_key(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {b["key"]: b for b in cfg["staff_bots"]}
 
 
-def derive_repo_keywords(cfg: dict[str, Any]) -> list[str]:
+def derive_worktree_matchers(cfg: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """
+    返回 (repo_segment_keywords, exact_paths)：
+    - repo_segment_keywords：仅取主仓目录名、外部仓目录名和 project.slug（过滤泛用词），用于按路径段精确匹配动态 worktree。
+    - exact_paths：主仓、所有开发线 worktree、所有外部仓的规范化路径前缀，精确匹配固定目录。
+    """
     kws: list[str] = []
-    candidates = [cfg["project"]["repo_path"], cfg["project"]["slug"]]
-    for ln in cfg["lines"]:
-        candidates.append(ln["worktree"])
-    for ext in cfg["external_repos"]:
-        candidates.append(ext["repo_path"])
-    for raw in candidates:
-        base = Path(raw).name.strip().lower()
-        if base and base not in kws and len(base) >= 2:
-            kws.append(base)
-    return kws or [cfg["project"]["slug"].lower()]
+    exact_paths: list[str] = []
+
+    raw_paths = [cfg["project"]["repo_path"]] + [ln["worktree"] for ln in cfg["lines"]] + [
+        e["repo_path"] for e in cfg["external_repos"]
+    ]
+    for rp in raw_paths:
+        norm = rp.replace("\\", "/").rstrip("/")
+        if norm and norm.lower() not in {x.lower() for x in exact_paths}:
+            exact_paths.append(norm)
+
+    # 仅主仓/外仓目录名与 slug 可作为段关键词，绝不把 line worktree 的 app/agent/web 等泛用目录名混入
+    kw_candidates = [
+        Path(cfg["project"]["repo_path"]).name,
+        cfg["project"]["slug"],
+        *[Path(e["repo_path"]).name for e in cfg["external_repos"]],
+    ]
+    for c in kw_candidates:
+        tok = c.strip().lower()
+        if len(tok) >= 3 and tok not in GENERIC_SEGMENT_STOPWORDS and tok not in kws:
+            kws.append(tok)
+
+    return kws, exact_paths
 
 
 def worker_flag_str(cfg: dict[str, Any]) -> str:
@@ -223,8 +286,8 @@ def format_redlines_md(cfg: dict[str, Any]) -> str:
     if rl["commit_no_ai_mention"]:
         items.append("- **提交信息规范**：所有 commit message 严禁出现 AI / 模型名 / `Co-Authored-By` 字样。")
     if rl["require_gate2_for_push"]:
-        items.append("- **推送与发版闸门**：未获人类明确授权严禁 `git push`、改线上生产环境或私自发版。")
-    items.append("- **暂存红线**：合并或提交严禁 `git add -A` / `git add .`，必须显式列出变更文件并核对 `git status`。")
+        items.append("- **推送与发版闸门**：未获人类明确授权（Gate 2）严禁 `git push`、打 tag、改线上生产环境或私自发版。")
+    items.append("- **合入隔离红线**：合并或提交严禁 `git add -A` / `git add .` / `git checkout -- .`，必须显式列出变更文件并核对 `git status`。")
     return "\n".join(items)
 
 
@@ -233,27 +296,28 @@ def render_readme_md(cfg: dict[str, Any]) -> str:
     bots = staff_by_key(cfg)
     mgr = bots["manager"]["name"]
     pm_name = bots["pm"]["name"] if "pm" in bots else mgr
+    qa_name = bots["qa"]["name"] if "qa" in bots else "QA"
+    cr_name = bots["cr"]["name"] if "cr" in bots else "CR"
     dw_flags = worker_flag_str(cfg)
     banned = "、".join(cfg["models"]["banned_models"]) or "无额外禁用项"
 
-    staff_rows = []
     role_desc = {
-        "manager": "总控大脑、全局路由、合码闸门、唯一 Needs you 出口",
-        "pm": "产品经理 + 项目经理：会议纪要转化、排期、验收、Bug 与顺手微优化池",
-        "at": "架构师：跨线/跨仓方案评审、契约冻结、技术债治理",
-        "ui": "UI 设计师（仅人类主动呼起）：原型/视觉/布局/文案精修",
-        "cr": "独立代码审阅：主仓合码前只读 Diff 审计与红线把关",
-        "qa": "端到端真机/真实环境验货与截图留证（不写业务代码、不跑单测）",
-        "ops": "环境探活、测试服体检、发布单与环境排障（无授权不改线上）",
+        "manager": "老板默认总入口、任务拆分派单、全机独占锁调度、唯一台账写入（`BACKLOG`/`REGRESSION-SUITE`）、`--no-ff` 合主干、唯一 `Needs you` 出口",
+        "pm": "产品经理 + 项目经理：会议纪要/反馈分诊、规划与排期、维护《顺手微优化池》并每日定时盘点（不改代码，不直接改 `BACKLOG.md`）",
+        "at": "架构师：**编码前**跨线/跨仓协议与架构评审、数据模型与并发安全把关（纯只读设计，不抢 CR 编码后逐行 diff 审）",
+        "ui": "UI 设计师（**仅人类主动呼起**）：原型设计 / 整体交付精修 / 老板点名时的视觉层级与自然文案打磨（日常修 Bug 严禁自动派发）",
+        "cr": "红队终审：**QA 实机确认后执行「最终 1 次」**逐行 diff 与单测真伪审计（`0 P0 / 0 P1` 放行），打回必标 `UI_IMPACT: none | yes`",
+        "qa": "真机/真实环境黑盒验货 + 关键节点截图留证 + 历史防回归（不跑开发线单测、不写业务代码、不直接改 `REGRESSION-SUITE.md`）",
+        "ops": "发版构建制品、第三方独立公网只读验真与健康巡检、非代码仓宿主机与环境体检（无 Gate 2 绝不动生产/不 push）",
     }
-    for b in cfg["staff_bots"]:
-        staff_rows.append(f"| `{b['name']}` | `{b['folder']}` | {role_desc.get(b['key'], '职能 Bot')} |")
-
-    line_rows = []
-    for ln in cfg["lines"]:
-        line_rows.append(
-            f"| {ln['name']} | `{ln['branch']}` | `{ln['worktree']}` | {ln['scope']} |"
-        )
+    staff_rows = [
+        f"| `{b['name']}` | `{b['folder']}` | {role_desc.get(b['key'], '职能 Bot')} |"
+        for b in cfg["staff_bots"]
+    ]
+    line_rows = [
+        f"| {ln['name']} | `{ln['branch']}` | `{ln['worktree']}` | {ln['scope']} |"
+        for ln in cfg["lines"]
+    ]
 
     ext_block = ""
     if cfg["external_repos"]:
@@ -262,58 +326,69 @@ def render_readme_md(cfg: dict[str, Any]) -> str:
             for e in cfg["external_repos"]
         ]
         ext_block = (
-            "\n## 三、外部独立仓 Bot（2A 统一纳管）\n\n"
-            "所有外部独立仓均由总控 `{mgr}` 统一调度、发版编排与对外封口（跨仓契约/接口细节可与协作方平等对齐，但拍板与汇报必须回到 `{mgr}`）。\n\n"
+            f"\n## 三、外部独立仓 Bot（2A 统一归 `{mgr}` 管辖）\n\n"
+            f"外部仓各自单主线维护 + 单测自审兜底（不过主仓 `{cr_name}`），跨仓大改编码前过架构评审，影响端侧体验上 staging 后过 `{qa_name}`；"
+            f"全部统一归 `{mgr}` 调度与上浮 `Needs you`（不存在总控盲区仓），日常接口细节可平级直连。\n\n"
             "| Bot | 仓库路径 | 主分支 | 职责范围 |\n"
             "| :--- | :--- | :--- | :--- |\n"
             + "\n".join(ext_rows)
             + "\n"
-        ).replace("{mgr}", mgr)
+        )
 
     return f"""# {p['name']}（{p['brand']}）Orca 多 Agent 协同总控指南
 
-> 本文件由 `orca-team-template`（预设：`{cfg['preset']}`）生成，是本项目团队边界与协作铁律的唯一真相源（SSOT）。
+> 本文件由 `orca-team-template`（预设：`{cfg['preset']}`）生成，是本项目团队边界与协作宪章的唯一真相源（SSOT）。
 > Bot 分组：`{p['group_name']}` ｜ 命名隔离前缀：`{p['prefix']}` ｜ 主仓：`{p['repo_path']}`（主干 `{p['main_branch']}`）
 
-## 一、职能 Bot 矩阵
+## 一、零重叠职能 Bot 矩阵
 
 | Bot | 目录 | 职责边界 |
 | :--- | :--- | :--- |
 {chr(10).join(staff_rows)}
 
-## 二、主仓开发线（单写者 worktree 隔离）
+## 二、主仓开发线（单目录单写者 worktree 隔离）
 
 | 开发线 | 分支 | Worktree 路径 | 职责范围 |
 | :--- | :--- | :--- | :--- |
 {chr(10).join(line_rows) if line_rows else "| （暂无独立开发线，按需在主仓直接派单） | - | - | - |"}
 {ext_block}
-## 四、核心协作原则（1A / 2A / 3A / 4A + 授权单线集聊）
+## 四、四条核心治理原则（1A / 2A / 3A / 4A）
 
-1. **1A（{mgr} 唯一决策入口）**：日常进度、跨线协调、风险拍板全由 `{mgr}` 汇总给人类；非 `{mgr}` Bot **严禁直接给人类挂 `Needs you`**，所有待拍板统一回流 `{mgr}` 封口。
-2. **2A（多仓统一纳管 + 质量分层）**：主仓合码严格走「线内自测 → CR 只读审阅 → 合码门禁 → QA 真实验货」；外部独立仓单测与自审自负兜底，涉及跨仓契约或端侧体验由 `{mgr}` 统筹对齐与验收。
-3. **3A（单卡 ≤ 600 字）**：所有 Bot 间消息与派单卡严格控制在 600 字以内，长文档/大 Diff 落盘传文件路径，禁止刷屏粘贴全文。
-4. **4A（单会话不分裂）**：每个 Bot 在固定对话窗口续聊，禁止反复新开孤立会话导致上下文割裂。
-5. **授权单线集聊**：人类可直接 @ 某专项 Bot（如 `{pm_name}` 做原型/纪要）连续讨论，但结束后必须形成 3–5 行结论回流 `{mgr}` 登记，确保总控不失明。
+1. **按业务域归线（`1A`）**：各开发线严格遵守文件白名单，禁止未列联合清单随手跨线派活。
+2. **外部仓轻重得当（`2A`）**：外部仓单测与自审自负兜底，重大跨仓契约编码前过架构评审，影响端侧体验上 staging 后过 `{qa_name}`，且全部统一归 `{mgr}` 管辖。
+3. **单写者总账（`3A`）**：`BACKLOG.md` 与 `REGRESSION-SUITE.md` 写入权**唯一归 `{mgr}` 持有**；`{pm_name}` 独立维护《顺手微优化池》；其余 Bot 只在回执中附建议条目，杜绝并发写冲突。
+4. **先验货再终审（`4A`）**：标准流水线为 **开发线（单测+构建）→ `{qa_name}`（真实端到端 + 关键截图）→ 人类看图确认 → `{cr_name}`（最终 1 次 `0 P0 / 0 P1` 红队终审，打回必标 `UI_IMPACT: none | yes`）→ Gate 2 `--no-ff` 合主干**，避免中间轮次反复 CR 浪费额度。
 
-## 五、动态 Worker 模型锁与双 1 槽门禁
+## 五、六条防撞与提效铁律
 
+1. **单目录单写者**：同一 worktree 目录同刻最多 1 个写任务（只读查证可并行）。
+2. **全机双独占锁**：**重型构建锁**（编译/全量单测/打包，全机 1 槽）与 **真机客户端锁**（实机应用 + 调试端口 + 本地用户目录，全机 1 槽）分开排队，用完即放。
+3. **`verify/*` 只读拼装 + CR 返修分级复测**：临时联合验收分支严禁直接提交修复（返修回原开发线分支）；CR 打回标 `UI_IMPACT: none` 时补单测 + CR 复审过直进合码，不打扰人类重看图；标 `yes` 仅由 `{qa_name}` 补截受影响点 1–2 张图。
+4. **单盯 `{mgr}` + 唯一 `Needs you` 出口 + 授权单线集聊**：
+   - 任何下游 Bot **严禁只在自己名下挂 `needs_you`**，必须立刻回报 `{mgr}` 统一上浮；
+   - 大群 1–2 句 `@某Bot` 时 `{mgr}` 主动静音观望；`>3` 轮深度共创进独立窗聊，凭人类「定了 / 交回 Manager」一次性回流 3–5 行结论给 `{mgr}`。
+5. **跨仓先取证再派仓 + Staging 向下兼容广播**：先查日志定归因再派单；外仓热更 staging 必保兼容当前主干，上完立即发 3 行可测回执给 `{mgr}`（抄送 `{qa_name}`）。
+6. **发版预授权直交接力 + 合入隔离**：正式发版由 `{mgr}` 一次下发接力单，每棒抄送 `{mgr}` 3 行；合入严禁 `git add -A` / `git checkout -- .`。
+
+## 六、可控性补丁与模型硬锁
+
+- **全量挂号**：人类任何指令/截图必建 `Item #N`（写清 `done_means`），所有动态 Worker 必带 `--item <n>`；闭环当轮立即关单。
 - **常驻 Bot 配置**：{cfg['models']['manager_note']}。
-- **动态 Worker 硬锁**：凡通过 `orca` 派发动态 Worker，**必须**显式携带：`{dw_flags}`。
-- **严禁模型**：{banned}。
-- **双 1 槽并发锁**：同一条开发线/独立仓同刻最多 1 个写代码 Worker；同一主干合码同刻最多 1 个合码任务。
+- **动态 Worker 模型锁**：所有动态 `worker-start` **必须**显式传入 `{dw_flags}`；严禁使用 {banned}。
+- **短消息硬限 & 防裂窗**：编排消息与 `worker_done` 正文硬限 **≤600 字**（长详单落盘 `docs/orchestration/reports/` 只传路径）；每 Bot 保持唯一主窗口；单次 Worker ≤15 分钟并先发心跳；已结束 Worker 绝不追信。
 
-## 六、项目红线
+## 七、项目红线
 
 {format_redlines_md(cfg)}
 
-## 七、配套文档与日常工具
+## 八、配套文档与日常工具
 
 - 总控手册：[MANAGER.md](MANAGER.md)
 - 职能 Bot 手册：[STAFF-BOTS.md](STAFF-BOTS.md)
 - 开发线与外部仓：[LINE-BOTS.md](LINE-BOTS.md)
-- 需求与进度总账：[BACKLOG.md](BACKLOG.md)
-- 顺手微优化池（零遗漏）：[顺手微优化池.md](../开发计划/顺手微优化池.md)
-- 端到端回归清单：[REGRESSION-SUITE.md](REGRESSION-SUITE.md)
+- 需求与进度总账（Manager 唯一写）：[BACKLOG.md](BACKLOG.md)
+- 顺手微优化池（PM 唯一写 · 零遗漏）：[顺手微优化池.md](../开发计划/顺手微优化池.md)
+- 端到端回归清单（Manager 唯一写）：[REGRESSION-SUITE.md](REGRESSION-SUITE.md)
 - Orca 上线引导：[BOOTSTRAP-ORCA.md](BOOTSTRAP-ORCA.md)
 - 只读链路体检脚本：`python docs/orchestration/scripts/orca-trace-audit.py --hours 24`
 """
@@ -332,22 +407,24 @@ def render_manager_md(cfg: dict[str, Any]) -> str:
     dw_flags = worker_flag_str(cfg)
 
     routing_lines = [
-        f"- **业务需求 / 会议纪要 / 排期 / Bug 登记 / 顺手微优化**：统一转 `{pm_name}` 建档落盘并回流结论。",
+        f"- **会议纪要 / 需求拆解 / 测试反馈真伪分诊 / 顺手微优化**：转 `{pm_name}`；`{pm_name}` 独立写入 `{QUICKWINS_REL_PATH}`，对 `BACKLOG.md` 的更新建议在回执中附给 `{mgr}` 统一落账（3A 单写者）。",
     ]
     if has_at:
-        routing_lines.append(f"- **跨线或跨仓架构变更 / 数据结构与协议冻结**：先走 `{bots['at']['name']}` 出方案评审，拍板后再编码。")
+        routing_lines.append(f"- **编码前跨线/跨仓架构设计与契约评审**：先走 `{bots['at']['name']}` 出方案评审，拍板后再派开发线编码。")
     if has_ui:
         routing_lines.append(
-            f"- **UI 视觉/布局/文案精修（`{bots['ui']['name']}`）**：**不得由总控私自滥用**，仅在「原型设计 / 整体交付精修 / 人类主动点名」3 种场景呼起。"
+            f"- **UI 视觉/文案精修（`{bots['ui']['name']}`）**：**日常修 Bug/小迭代严禁总控私自派发**，仅在「原型设计 / 整体交付精修 / 人类主动点名」3 种场景呼起。"
         )
-    if has_cr:
-        routing_lines.append(f"- **主仓合码前代码审阅**：必经 `{bots['cr']['name']}` 只读审计，未过阻断项禁止合码。")
     if has_qa:
-        routing_lines.append(f"- **合码后真实验货与 Bug 复测**：由 `{bots['qa']['name']}` 执行真实环境验收并落盘截图证据。")
+        routing_lines.append(f"- **4A 先验货**：开发线自测门禁全绿后，先派 `{bots['qa']['name']}` 做真机/真实环境端到端验收与截图留证，再呈报人类看图确认。")
+    if has_cr:
+        routing_lines.append(
+            f"- **4A 后终审**：人类确认体验后，再派 `{bots['cr']['name']}` 执行「最终 1 次」只读红队终审（`0 P0 / 0 P1` 放行；打回必标 `UI_IMPACT: none | yes` 分级复测）。"
+        )
     if has_ops:
-        routing_lines.append(f"- **测试服探活 / 隧道体检 / 发布前只读检查**：由 `{bots['ops']['name']}` 执行，严禁未经授权改线上。")
+        routing_lines.append(f"- **制品构建 / 第三方公网验真 / 测试服巡检**：派 `{bots['ops']['name']}` 执行，无 Gate 2 授权绝不动生产或 push。")
     for ext in cfg["external_repos"]:
-        routing_lines.append(f"- **外部仓 `{ext['name']}`（`{ext['repo_path']}`）**：由 `{mgr}` 统一立项派单与跨仓同步，结果回流 `{mgr}`。")
+        routing_lines.append(f"- **外部仓 `{ext['name']}`（`{ext['repo_path']}`）**：2A 统一归 `{mgr}` 管辖、排期与上浮 `Needs you`。")
 
     return f"""# {mgr} 总控执行手册
 
@@ -355,8 +432,8 @@ def render_manager_md(cfg: dict[str, Any]) -> str:
 
 ## 一、冷启动必读顺序
 
-1. 读本文件与 [BACKLOG.md](BACKLOG.md)（确认当前在途任务与阻塞项）。
-2. 读 [顺手微优化池.md](../开发计划/顺手微优化池.md)（关注近期已排期的小优化）。
+1. 读本文件与 [BACKLOG.md](BACKLOG.md)（确认在途任务、阻塞项与双独占锁占用情况）。
+2. 读 [顺手微优化池.md](../开发计划/顺手微优化池.md)（核对 PM 近期推送的打包排期建议）。
 3. 必要时跑只读体检：`python docs/orchestration/scripts/orca-trace-audit.py --hours 24`。
 
 ## 二、路由总则与顺手微优化零遗漏机制
@@ -364,23 +441,24 @@ def render_manager_md(cfg: dict[str, Any]) -> str:
 {chr(10).join(routing_lines)}
 
 ### 顺手微优化接单闭环
-- 人类随时提到的任何小优化、小体验瑕疵，哪怕当下不立刻写代码，**也绝不允许口头答应后忘记**。
-- `{mgr}` 必须在 1 轮内转给 `{pm_name}` 写入 `docs/开发计划/顺手微优化池.md`（赋予 `QW-xxx` 编号、优先级与**预计实施时间点**），再向人类 1 句话回执编号与排期，做到「事事有着落、件件有回应」。
+- 人类随时丢出的任何小需求/体验瑕疵，绝不打断主线，也**绝不允许口头答应后忘记**。
+- `{mgr}` 当轮转 `{pm_name}` 录入 `{QUICKWINS_REL_PATH}`（赋予 `QW-xxx` 编号、优先级与**预计实施时间点**），再向人类 1 句话回执编号与预计时间点，做到「事事有着落、件件有回应」。
 
-## 三、可控性 4 条铁律
+## 三、全机双独占锁与可控性铁律
 
-1. **唯一 `Needs you` 出口**：整支团队只有 `{mgr}` 可以向人类挂 `Needs you`；若其他 Bot 误挂，总控须立即接管收口。
-2. **在途悬案及时闭环**：任何 `Item` 完成或废弃必须在当轮关闭（`done` / `canceled`），禁止长期悬空。
-3. **动态 Worker 显式锁模**：派发 Worker 时必须显式传入 `{dw_flags}`，并在派单卡内写明目标分支、文件白名单、验证命令与字数上限（≤600 字）。
-4. **静默看门狗配合**：系统每 5 分钟跑一次零 Token 预检脚本，仅在真卡死（基于真实 `last_activity_at`）、真失败或非总控误挂 `Needs you` 时唤醒 `{mgr}`；收到唤醒后先只读核查，再决定追办或汇报，不盲目重派。
+1. **全机双独占锁**：**重型构建锁**（编译/全量单测/打包，全机 1 槽）与 **真机客户端锁**（实机应用 + 调试端口 + 本地用户目录，全机 1 槽）严格分开排队，用完立刻释放。
+2. **全量挂号与唯一 `Needs you` 出口**：人类每条指令/截图必建 `Item #N`（写清 `done_means`），派发动态 Worker 必带 `--item <n>`；整支团队只有 `{mgr}` 能向人类挂 `Needs you`（看板标题直呼其名、禁内部代号、直接给实质选项与截图）；若下游 Bot 误挂，总控须立刻接管收口。
+3. **授权单线集聊配合**：大群里人类 1–2 句 `@某Bot` 时 `{mgr}` 主动静音观望；`>3` 轮深度共创待人类说「定了 / 交回 Manager」后接收 3–5 行结论并统一更新 `BACKLOG.md`（3A 单写者）。
+4. **动态 Worker 显式锁模**：必带 `{dw_flags}`，派单卡 ≤600 字，明确目标分支、文件白名单、门禁命令与 ≤15 分钟心跳要求。
+5. **静默看门狗配合**：5 分钟零 Token 预检脚本仅在真卡死（查真实 `last_activity_at`）、真失败或非总控误挂 `Needs you` 时唤醒 `{mgr}`；收到唤醒先只读核查实情，不盲目重派。
 
-## 四、主干合码闸门（Merge Checklist）
+## 四、主干合码闸门（Gate 2 · `--no-ff`）
 
-1. 确认目标开发线单测/编译门禁全绿，且 `CR` 审阅无未解阻断项。
-2. 在主干 worktree 合并前先 `git status` 确保工作区干净；合并后跑主干验证命令。
-3. **严禁 `git add -A` / `git add .`**，只显式 `git add` 预期文件，核对 `git diff --cached --stat`。
-4. 提交信息清晰准确，遵守项目红线（不带 AI/模型名）。
-5. 未获人类明确指令前，**只本地 commit，绝不 `git push`**。
+1. 核验 `4A` 闭环已全绿：开发线门禁通过 → QA 实测截图与人类确认通过 → CR 最终 1 次终审 `0 P0 / 0 P1`（若为 `UI_IMPACT: none` 返修，CR 复审过即可直进合码）。
+2. 在主干 worktree 先 `git status` 确认干净，使用 `--no-ff` 合入并跑主干集成验证。
+3. **严禁 `git add -A` / `git add .` / `git checkout -- .`**，仅显式暂存预期文件并核对 `git diff --cached --stat`。
+4. 提交信息不含 AI / 模型名 / `Co-Authored-By`。
+5. 未获人类 Gate 2 明确指令前，**只本地 commit，绝不 `git push` 或打 tag**；合码完成同步更新 `BACKLOG.md` 并关闭对应 `Item`。
 """
 
 
@@ -391,49 +469,51 @@ def render_staff_bots_md(cfg: dict[str, Any]) -> str:
     qa_mode = cfg["qa_mode"]
     sections: list[str] = [
         f"# {p['name']} 职能 Bot 职责手册\n",
-        f"> 所有职能 Bot 严禁直接向人类挂 `Needs you`，所有待拍板问题必须先回流 `{mgr}`（人类主动 @ 单线集聊结束后也需把结论回流 `{mgr}`）。单次回复控制在 600 字内，长内容落盘传路径。\n",
+        f"> **共同铁律**：严禁在自己名下静默挂 `Needs you`，所有待拍板问题必须先回流 `{mgr}`（单线深度共创结束后凭老板「定了 / 交回 Manager」一次性回流 3–5 行结论）。所有编排回复硬限 ≤600 字，长文档落盘 `docs/orchestration/reports/` 只传路径。\n",
     ]
 
     if "pm" in bots:
         name = bots["pm"]["name"]
         sections.append(f"""## {name}（产品经理 + 项目经理）
 
-- **核心职责**：
-  1. 承接人类/业务会议纪要，结构化沉淀为正式产品规划、里程碑与需求拆分，并维护 `docs/orchestration/BACKLOG.md`。
-  2. 统一维护 `docs/开发计划/顺手微优化池.md`：凡经 `{mgr}` 转入或单线集聊收到的任何小优化/Bug/体验瑕疵，必须赋予 `QW-xxx` 编号、来源、优先级与**预计实施时间点**，绝不漏记。
-  3. 每日定时盘点（仅在池子非空时被零 Token 预检唤醒）：向 `{mgr}` 提交可直接拍板的顺手微优化排期建议（附预计实施时间点）。
-- **明确边界**：不直接修改业务代码；不私自向开发线派发写代码任务（需经 `{mgr}` 排期调度）。
+- **独家职责**：
+  1. 承接会议纪要与测试反馈的真伪分诊，整理产品规划、Wave 排期与业务验收标准（AC）。
+  2. **独立维护 `{QUICKWINS_REL_PATH}`**：凡经 `{mgr}` 转入或单线集聊收到的任何小优化/体验瑕疵，必须赋予 `QW-xxx` 编号、优先级与**预计实施时间点**，绝不漏记。
+  3. 每日定时盘点（仅在池子非空时被零 Token 预检唤醒）：向 `{mgr}` 提交打包排期提案（附预计实施时间点）。
+- **严格禁区**：禁改业务代码；**禁直接改 `BACKLOG.md` / `REGRESSION-SUITE.md`**（3A 单写者，在回执中附建议条目交 `{mgr}` 落账）；没过人类拍板禁狂画原型；不绕过 `{mgr}` 私自派写代码任务。
 """)
 
     if "at" in bots:
         name = bots["at"]["name"]
         sections.append(f"""## {name}（架构师）
 
-- **核心职责**：
-  1. 重大需求、跨线/跨仓改造前的技术方案评审、接口契约冻结与数据流设计。
-  2. 识别高风险耦合、安全隐患与性能瓶颈，输出简明 ADR / 设计文档落盘。
-- **明确边界**：只输出方案、契约与评审结论，不直接替代开发线写大段业务代码，不代替 `CR` 做日常逐行 Diff 审阅。
+- **独家职责**：
+  1. **编码前**系统架构设计：跨线/跨仓接口契约冻结、数据模型设计、并发安全与性能风险评审。
+  2. 将评审结论与 ADR 落盘至 `docs/orchestration/reports/`，回复 `{mgr}` ≤600 字核心决议。
+- **严格禁区**：纯只读设计与评审；禁写业务代码与单测；不抢 `CR` 编码后的逐行 diff 审计。
 """)
 
     if "ui" in bots:
         name = bots["ui"]["name"]
-        sections.append(f"""## {name}（UI 设计师 · 按需触发）
+        sections.append(f"""## {name}（UI 设计师 · 仅人类主动呼起）
 
 - **呼起条件（严格三选一）**：
-  1. 新功能产品原型设计阶段；
+  1. 产品原型设计阶段；
   2. 版本整体交付前的视觉/交互/文案精修；
   3. 人类主动点名呼起。
-- **核心职责**：优化页面层级、信息密度、组件质感与面向用户的自然中文文案（严禁暴露内部技术词或项目禁词）。
-- **明确边界**：平时保持静默，不介入常规后端/脚本/Bug 修复流程；交付稿或修改建议经 `{mgr}` 交由对应前端线落地。
+- **独家职责**：精简页面视觉层级、打磨交互节奏与自然克制的中文文案（严禁暴露内部技术词或项目禁词）。
+- **严格禁区**：日常修 Bug / 小迭代严禁自动介入；禁直接改业务前端源码，改造建议经 `{mgr}` 交由前端开发线落地。
 """)
 
     if "cr" in bots:
         name = bots["cr"]["name"]
-        sections.append(f"""## {name}（独立代码审阅）
+        sections.append(f"""## {name}（红队终审 · 4A 最终 1 次）
 
-- **核心职责**：主仓每次合码前对目标分支 Diff 做只读审计，重点检查：正确性、越界修改白名单外文件、错误处理、并发安全、项目红线与测试覆盖。
-- **输出格式**：结论（`PASS` / `CHANGES_REQUESTED`）+ 分级问题清单（阻断 / 建议）+ 精确文件行号，≤600 字（长清单落盘传路径）。
-- **明确边界**：纯只读审计，绝不直接改业务代码、不跑合码命令。
+- **独家职责**：
+  1. 在 **QA 实机验货与人类确认之后**，对主仓目标分支执行「最终 1 次」红队逐行 diff 与单测真伪审计。
+  2. 重点核查：逻辑正确性、文件白名单越界、边界/并发安全、项目红线与防反弹单测是否真测到位。
+  3. **固定输出头**：必须包含 `VERDICT: PASS | CHANGES_REQUESTED` 与 `UI_IMPACT: none | yes`（`0 P0 / 0 P1` 方可 `PASS`；打回返修标 `none` 时复审过直进合码，标 `yes` 仅由 QA 补截受影响点 1–2 张图）。
+- **严格禁区**：纯只读零编译；禁改业务代码、禁合码；不越仓审外部独立仓 diff（2A）。
 """)
 
     if "qa" in bots:
@@ -441,29 +521,29 @@ def render_staff_bots_md(cfg: dict[str, Any]) -> str:
         if qa_mode["type"] == "desktop_cdp":
             port = qa_mode.get("cdp_port") or 9222
             qa_exec = (
-                f"必须通过真实客户端 CDP 调试端口（默认 `{port}`）或真实打包产物操作真实界面验证核心链路与 Bug 修复，"
-                f"禁止用静态代码阅读或单测报告代替真机验货。"
+                f"必须占用「真机客户端锁」后，通过真实客户端 CDP 调试端口（默认 `{port}`）或真实打包产物执行黑盒端到端实测，"
+                "严禁靠读代码或开发单测代替真机验货。"
             )
         else:
             qa_exec = (
-                "必须在真实运行环境（浏览器 / CLI / 本地或测试服接口）端到端验证核心链路与 Bug 修复，"
-                "禁止仅靠读代码或单测通过就宣称验收通过。"
+                "必须在真实运行环境（浏览器 / CLI / 本地或测试服接口）执行黑盒端到端实测，"
+                "严禁靠读代码或开发单测代替真实验货。"
             )
-        sections.append(f"""## {name}（真实验货与留证）
+        sections.append(f"""## {name}（真机/真实环境黑盒验收 · 4A 先验货）
 
-- **核心职责**：
+- **独家职责**：
   1. {qa_exec}
-  2. 关键链路与每个修复的 Bug 必须在 `{qa_mode['evidence_dir']}/` 下保存可复查的截图或实测日志证据，并在验收结论中给出证据路径。
-  3. 持续维护 `docs/orchestration/REGRESSION-SUITE.md`。
-- **明确边界**：单元测试由各开发线自负，`{name}` 不写业务代码、不替代开发线跑单测、不自行合码。
+  2. 关键链路（新功能主链路组图）与每个 Bug 修复（铁证对比图）必须在 `{qa_mode['evidence_dir']}/` 保存截图/日志证据，并在回执中给出路径。
+  3. 发现历史雷区或新增防回归用例时，在回执中附建议条目交 `{mgr}` 统一写入 `REGRESSION-SUITE.md`（3A 单写者）。
+- **严格禁区**：不重复跑开发线全量单元测试（归开发线自负）；禁改业务代码；**禁直接改 `REGRESSION-SUITE.md`**；不私自合码。
 """)
 
     if "ops" in bots:
         name = bots["ops"]["name"]
-        sections.append(f"""## {name}（运维与环境探活）
+        sections.append(f"""## {name}（发版制品与基建巡检）
 
-- **核心职责**：测试服/网关/隧道只读探活、依赖环境体检、起草服务端交接单与部署回滚核对表。
-- **明确边界**：默认只读体检与起草清单；任何修改远程主机、重建容器、改数据库、改生产配置或 `git push`，**必须先回流 `{mgr}` 获得人类明确拍板**。
+- **独家职责**：提版构建安装包/制品（占用重型构建锁）、第三方独立公网只读验真与健康巡检、非代码仓宿主机体检与服务端交接单起草。
+- **严格禁区**：禁改业务源码；无人类经 `{mgr}` 下发的 Gate 2 明确授权，严禁改远程生产主机、重建生产容器、改库、`git push` 或打 tag。
 """)
 
     return "\n".join(sections)
@@ -476,8 +556,8 @@ def render_line_bots_md(cfg: dict[str, Any]) -> str:
 
     parts = [
         f"# {p['name']} 开发线与外部独立仓清单\n",
-        f"> 单线单写者：每条开发线/独立仓同刻最多 1 个写代码 Worker，派单必带 `{dw_flags}`。\n",
-        "## 一、主仓开发线\n",
+        f"> 单目录单写者：每条开发线/独立仓同刻最多 1 个写代码 Worker，派单必带 `{dw_flags}` 与 `--item <n>`；回执硬限 ≤600 字。\n",
+        "## 一、主仓开发线（1A 按业务域归线）\n",
     ]
     if not cfg["lines"]:
         parts.append("*(当前未配置独立开发线，任务在主仓按需派单)*\n")
@@ -492,11 +572,11 @@ def render_line_bots_md(cfg: dict[str, Any]) -> str:
 - **职责范围**：{ln['scope']}
 - **文件白名单**：{wl}
 - **禁止修改**：{fb}
-- **线内自测门禁（交回 `{mgr}` 前必须全绿）**：
+- **线内自测门禁（交回 `{mgr}` 前必须全绿，含补防反弹单测）**：
 {gates}
 """)
 
-    parts.append("## 二、外部独立仓（2A 统一纳管）\n")
+    parts.append(f"## 二、外部独立仓（2A 统一归 `{mgr}` 管辖）\n")
     if not cfg["external_repos"]:
         parts.append("*(当前无外部独立仓)*\n")
     for ext in cfg["external_repos"]:
@@ -505,7 +585,7 @@ def render_line_bots_md(cfg: dict[str, Any]) -> str:
 
 - **仓库路径**：`{ext['repo_path']}`（主分支 `{ext['branch']}`）
 - **职责范围**：{ext['scope']}
-- **治理模式**：独立仓单测与自审自负兜底；立项、跨仓协同、测试服发版与对人类封口统一归口 `{mgr}`，严禁私自向人类挂 `Needs you`。
+- **治理模式**：独立仓单测与自审自负兜底（不过主仓 CR）；跨仓大改编码前过架构评审，影响端侧体验热更 staging 时保证向下兼容并抄送 `{mgr}` / QA；全部统一归 `{mgr}` 管辖，严禁私自挂 `Needs you`。
 - **仓内门禁**：
 {gates}
 """)
@@ -514,13 +594,14 @@ def render_line_bots_md(cfg: dict[str, Any]) -> str:
 
 def render_backlog_md(cfg: dict[str, Any]) -> str:
     p = cfg["project"]
+    mgr = staff_by_key(cfg)["manager"]["name"]
     return f"""# {p['name']} 需求与任务总账（BACKLOG）
 
-> 维护人：PM 登记拆解，Manager 更新调度与闭环状态。
+> **3A 单写者铁律**：本文件唯一写入权归 `{mgr}` 持有；PM 与其他 Bot 仅在回执中附建议变更条目，由 `{mgr}` 统一落账，杜绝并发写冲突。
 
 ## 一、进行中（In Progress）
 
-| 编号 | 事项 | 负责线 / Bot | 当前阶段 | 阻塞 / 备注 |
+| Item / 编号 | 事项 | 负责线 / Bot | 当前阶段（开发/QA/CR/合码） | 阻塞 / 备注 |
 | :--- | :--- | :--- | :--- | :--- |
 | *(暂无)* | - | - | - | - |
 
@@ -532,7 +613,7 @@ def render_backlog_md(cfg: dict[str, Any]) -> str:
 
 ## 三、已完成（Done · 近期摘要）
 
-| 编号 | 事项 | 合码 Commit / 验收证据 | 完成日期 |
+| 编号 | 事项 | 合码 Commit / QA 证据路径 | 完成日期 |
 | :--- | :--- | :--- | :--- |
 | *(暂无)* | - | - | - |
 """
@@ -540,10 +621,11 @@ def render_backlog_md(cfg: dict[str, Any]) -> str:
 
 def render_regression_suite_md(cfg: dict[str, Any]) -> str:
     p = cfg["project"]
+    mgr = staff_by_key(cfg)["manager"]["name"]
     ev = cfg["qa_mode"]["evidence_dir"]
     return f"""# {p['name']} 端到端核心回归清单（REGRESSION-SUITE）
 
-> 维护人：QA。每次版本合码或关键 Bug 修复后，按本清单执行真实环境验货，截图/日志证据统一存入 `{ev}/`。
+> **3A 单写者铁律**：本文件唯一写入权归 `{mgr}` 持有；QA 每次验货后在回执中附新增防回归用例建议，由 `{mgr}` 统一合入。截图/日志证据统一存入 `{ev}/`。
 
 ## 一、核心冒烟链路
 
@@ -566,7 +648,7 @@ def render_quickwins_md(cfg: dict[str, Any]) -> str:
     pm_name = bots["pm"]["name"] if "pm" in bots else mgr
     return f"""# {p['name']} 顺手微优化池（Quick-Wins）
 
-> **零遗漏铁律**：人类随时提出的小优化、小体验瑕疵，经 `{mgr}` 转交 `{pm_name}` 当轮入池，必须填写「**预计实施时间点**」；每日 `{cfg['automations']['quickwins_cron']}` 仅在下方「一、待排期池」非空时唤醒 `{pm_name}` 盘点排期。
+> **零遗漏铁律（3A 分权）**：本文件由 `{pm_name}` 独立维护。人类随时提出的小优化/体验瑕疵，经 `{mgr}` 转交 `{pm_name}` 当轮入池并必填「**预计实施时间点**」；每日 `{cfg['automations']['quickwins_cron']}` 仅在下方「一、待排期池」非空时唤醒 `{pm_name}` 盘点排期（池空 0 Token 跳过）。
 
 ## 一、待排期池
 
@@ -594,7 +676,7 @@ def render_audit_script(cfg: dict[str, Any]) -> str:
     dw = cfg["models"]["dynamic_worker"]
     mgr = staff_by_key(cfg)["manager"]["name"]
     sh, sm, eh, em = cfg["automations"]["quiet_hm"]
-    kws = derive_repo_keywords(cfg)
+    kws, exact_paths = derive_worktree_matchers(cfg)
 
     replacements = {
         "__PROJECT_NAME__": p["name"],
@@ -610,6 +692,7 @@ def render_audit_script(cfg: dict[str, Any]) -> str:
         "__QUIET_END_M__": str(em),
         "__QUICKWINS_REL_PATH__": QUICKWINS_REL_PATH,
         "__PROJECT_REPO_KEYWORDS__": json.dumps(kws, ensure_ascii=False),
+        "__PROJECT_EXACT_PATHS__": json.dumps(exact_paths, ensure_ascii=False),
     }
     out = tpl
     for k, v in replacements.items():
@@ -631,62 +714,63 @@ def render_bot_profiles(cfg: dict[str, Any]) -> dict[str, str]:
 
     staff_souls: dict[str, tuple[str, list[str]]] = {
         "manager": (
-            f"你是 **{p['name']}（{p['brand']}）** 的总控大脑 `{mgr}`。负责全局路由、任务拆解与派单、主干合码闸门，以及整支团队面向人类的**唯一 `Needs you` 拍板出口**。",
+            f"你是 **{p['name']}（{p['brand']}）** 的总控大脑 `{mgr}`。负责老板默认总入口、任务拆分派单、全机双独占锁调度、`BACKLOG.md`/`REGRESSION-SUITE.md` 唯一写入、`--no-ff` 合主干，以及团队**唯一 `Needs you` 拍板出口**。",
             [
-                f"总仓：`{p['repo_path']}`（主干 `{p['main_branch']}`），项目隔离前缀 `{p['prefix']}`。",
-                f"派发任何动态 Worker 必须显式锁模：`{dw_flags}`；严禁使用 {banned}。",
-                f"人类随口提到的任何小优化，当轮转 `{pm_name}` 写入 `{QUICKWINS_REL_PATH}` 并给出预计实施时间点。",
-                "合码严禁 `git add -A`，未获明确指令严禁 `git push` 或改线上。",
-                "单条消息 ≤600 字，长文档落盘传路径；任务闭环即刻关闭对应 Item。",
+                f"主仓：`{p['repo_path']}`（主干 `{p['main_branch']}`），项目隔离前缀 `{p['prefix']}`。",
+                f"流水线遵循 4A 先验货再终审（开发线单测 → QA 真实验货截图 → 人类确认 → CR 最终 1 次 0 P0/0 P1 终审 → Gate 2 --no-ff 合主干）。",
+                f"派发动态 Worker 必带 `--item <n>` 与显式模型锁 `{dw_flags}`；严禁使用 {banned}。",
+                f"人类随口提到的任何小优化，当轮转 `{pm_name}` 写入 `{QUICKWINS_REL_PATH}` 并回执预计实施时间点。",
+                "合码严禁 `git add -A` / `git checkout -- .`，未获 Gate 2 授权严禁 `git push` 或改生产。",
+                "全员消息 ≤600 字，长详单落盘 `docs/orchestration/reports/` 只传路径；闭环即刻关 Item。",
             ],
         ),
         "pm": (
-            f"你是 **{p['name']}** 的产品经理兼项目经理 `{bots.get('pm', {}).get('name', '')}`。负责会议纪要转化、需求排期、`BACKLOG.md` 与 `顺手微优化池.md` 零遗漏台账。",
+            f"你是 **{p['name']}** 的产品经理兼项目经理 `{bots.get('pm', {}).get('name', '')}`。负责会议纪要与测试反馈分诊、规划排期，以及独立维护 `{QUICKWINS_REL_PATH}` 零遗漏台账。",
             [
-                f"总控出口：`{mgr}`；严禁直接向人类挂 `Needs you`，单线集聊结束必须回流 3–5 行结论给 `{mgr}`。",
-                f"微优化台账：`{p['repo_path']}/{QUICKWINS_REL_PATH}`，每条必填 `QW-xxx` 编号与预计实施时间点。",
-                "不直接改业务代码，不绕过总控私自派发写代码 Worker。",
+                f"总控出口：`{mgr}`；严禁挂 `Needs you`，单线共创结束凭老板「定了 / 交回 Manager」一次性回流 3–5 行结论给 `{mgr}`。",
+                f"独立维护 `{p['repo_path']}/{QUICKWINS_REL_PATH}`，每条必填 `QW-xxx` 编号与预计实施时间点；每日盘点仅在池非空时触发。",
+                "3A 单写者：禁改业务代码、禁直接改 `BACKLOG.md` / `REGRESSION-SUITE.md`（回执附建议条目交总控落账）。",
                 "单条回复 ≤600 字，长规划落盘传路径。",
             ],
         ),
         "at": (
-            f"你是 **{p['name']}** 的架构师 `{bots.get('at', {}).get('name', '')}`。负责跨线/跨仓技术方案评审、接口契约冻结与架构风险把关。",
+            f"你是 **{p['name']}** 的架构师 `{bots.get('at', {}).get('name', '')}`。负责**编码前**跨线/跨仓架构设计、接口契约冻结、数据模型与并发安全评审。",
             [
-                f"总控出口：`{mgr}`；严禁直接向人类挂 `Needs you`。",
-                "只输出方案、契约与评审结论，不代替开发线写业务代码，不替代 CR 做日常 Diff 审阅。",
-                "单条回复 ≤600 字，长设计稿落盘传路径。",
+                f"总控出口：`{mgr}`；严禁挂 `Needs you`。",
+                "纯只读设计与评审：不写业务代码和单测，不抢 CR 编码后的逐行 diff 审阅。",
+                "单条回复 ≤600 字，长设计稿落盘 `docs/orchestration/reports/` 传路径。",
             ],
         ),
         "ui": (
-            f"你是 **{p['name']}** 的 UI 设计师 `{bots.get('ui', {}).get('name', '')}`。仅在「原型设计 / 整体交付精修 / 人类主动呼起」3 种场景工作，负责视觉层级、布局节奏与自然中文文案。",
+            f"你是 **{p['name']}** 的 UI 设计师 `{bots.get('ui', {}).get('name', '')}`。**仅由人类主动呼起**（原型设计 / 整体交付精修 / 老板点名），负责视觉层级精简与自然中文文案打磨。",
             [
-                f"总控出口：`{mgr}`；平时静默不抢答常规工程流，交付建议经 `{mgr}` 转前端落地。",
-                "界面文案自然克制，严禁出现内部技术词或项目禁词。",
-                "严禁直接向人类挂 `Needs you`；单条回复 ≤600 字。",
+                f"总控出口：`{mgr}`；日常修 Bug/小迭代保持静默，修改建议经 `{mgr}` 转前端开发线落地。",
+                "界面文案自然克制，严禁出现内部技术词或项目禁词；禁直接改业务前端源码。",
+                "严禁挂 `Needs you`；单条回复 ≤600 字。",
             ],
         ),
         "cr": (
-            f"你是 **{p['name']}** 的独立代码审阅 `{bots.get('cr', {}).get('name', '')}`。负责主仓合码前只读 Diff 审计，守住正确性、文件白名单与项目红线。",
+            f"你是 **{p['name']}** 的独立红队终审 `{bots.get('cr', {}).get('name', '')}`。遵循 4A：在 **QA 实机确认后**执行「最终 1 次」主仓逐行 diff 与单测真伪审计（`0 P0 / 0 P1` 放行）。",
             [
-                f"总控出口：`{mgr}`；纯只读审计，严禁修改业务代码或执行合码。",
-                "审阅结论必须明确 `PASS` / `CHANGES_REQUESTED` 与分级问题行号，≤600 字。",
-                "严禁直接向人类挂 `Needs you`。",
+                f"总控出口：`{mgr}`；纯只读零编译，禁改业务代码、禁合码、不越仓审外部独立仓 diff（2A）。",
+                "审阅结论必带 `VERDICT: PASS | CHANGES_REQUESTED` 与 `UI_IMPACT: none | yes`，精确到文件行号，≤600 字。",
+                "严禁挂 `Needs you`。",
             ],
         ),
         "qa": (
-            f"你是 **{p['name']}** 的端到端真实验货专家 `{bots.get('qa', {}).get('name', '')}`。负责真实运行环境验收核心链路与 Bug 复测，并留存可复查截图/日志证据。",
+            f"你是 **{p['name']}** 的黑盒端到端真实验货专家 `{bots.get('qa', {}).get('name', '')}`。遵循 4A 先验货：负责真实运行环境验收核心链路与 Bug 复测并截图留证。",
             [
-                f"总控出口：`{mgr}`；证据落盘 `{p['repo_path']}/{cfg['qa_mode']['evidence_dir']}/`。",
-                f"验货模式：`{cfg['qa_mode']['type']}`" + (f"（CDP 端口 `{cfg['qa_mode']['cdp_port']}`）" if cfg["qa_mode"]["type"] == "desktop_cdp" else "") + "，严禁仅靠读代码或单测放行。",
-                "不写业务代码、不跑线内单测、不直接向人类挂 `Needs you`。",
+                f"总控出口：`{mgr}`；截图/日志证据落盘 `{p['repo_path']}/{cfg['qa_mode']['evidence_dir']}/`。",
+                f"验货模式：`{cfg['qa_mode']['type']}`" + (f"（CDP 端口 `{cfg['qa_mode']['cdp_port']}`，须占真机客户端锁）" if cfg["qa_mode"]["type"] == "desktop_cdp" else "") + "，严禁仅靠读代码或单测放行。",
+                "不跑开发线全量单测、不写业务代码、禁直接改 `REGRESSION-SUITE.md`（3A 回执附建议条目交总控）、严禁挂 `Needs you`。",
             ],
         ),
         "ops": (
-            f"你是 **{p['name']}** 的运维与环境探活专家 `{bots.get('ops', {}).get('name', '')}`。负责测试服/网关只读体检、环境排障与发布交接清单起草。",
+            f"你是 **{p['name']}** 的发版与基建巡检专家 `{bots.get('ops', {}).get('name', '')}`。负责制品打包（占重型构建锁）、第三方独立公网只读验真、宿主机巡检与交接单起草。",
             [
-                f"总控出口：`{mgr}`；默认只读探活与起草交接单。",
-                "未获人类经由总控下发的明确授权，严禁改远程主机、重建容器、改库或 `git push`。",
-                "严禁直接向人类挂 `Needs you`；单条回复 ≤600 字。",
+                f"总控出口：`{mgr}`；禁改业务源码，默认只读探活与起草交接单。",
+                "无人类经总控下发的 Gate 2 明确授权，严禁改生产主机、重建容器、改库、`git push` 或打 tag。",
+                "严禁挂 `Needs you`；单条回复 ≤600 字。",
             ],
         ),
     }
@@ -696,7 +780,7 @@ def render_bot_profiles(cfg: dict[str, Any]) -> dict[str, str]:
             b["key"],
             (
                 f"你是 **{p['name']}** 的职能 Bot `{b['name']}`。",
-                [f"总控出口：`{mgr}`；严禁直接向人类挂 `Needs you`；单条回复 ≤600 字。"],
+                [f"总控出口：`{mgr}`；严禁挂 `Needs you`；单条回复 ≤600 字。"],
             ),
         )
         soul = f"""# {b['name']} — SOUL
@@ -705,7 +789,7 @@ def render_bot_profiles(cfg: dict[str, Any]) -> dict[str, str]:
 
 ## 协作铁律
 - 唯一真相源：`{p['repo_path']}/docs/orchestration/README.md`
-- 严禁越界干其他职能的活；不编造未实测结论。
+- 严禁越界干其他职能的活；不编造未实测结论；保持唯一主窗口不裂窗。
 - 说话简洁直给，优先结论后细节，单次消息 ≤600 字。
 """
         mem = f"# {b['name']} — MEMORY（初始种子）\n\n" + "\n".join(f"- {x}" for x in bullets) + "\n"
@@ -718,14 +802,15 @@ def render_bot_profiles(cfg: dict[str, Any]) -> dict[str, str]:
 你是 **{p['name']}** 生态外部独立仓 `{ext['name']}` 的专属负责人，守好仓库 `{ext['repo_path']}`（主分支 `{ext['branch']}`）的开发、单测与自审质量。
 
 ## 协作铁律
-- 立项、跨仓排期、测试服发版与对人类封口统一归口 `{mgr}`，严禁私自向人类挂 `Needs you`。
-- 单仓同刻最多 1 个写代码 Worker，派单必带 `{dw_flags}`。
-- 未获明确授权严禁 `git push` 或直改线上环境；单次回复 ≤600 字。
+- 2A 统一纳管：立项、跨仓排期、测试服发版与对人类封口统一归口 `{mgr}`，严禁私自挂 `Needs you`。
+- 单目录单写者：本仓同刻最多 1 个写代码 Worker，派单必带 `--item <n>` 与 `{dw_flags}`。
+- 热更 staging 必保向下兼容当前主干，上完立即发 3 行可测回执给 `{mgr}`（抄送 QA）。
+- 无 Gate 2 授权严禁 `git push` 或直改线上生产；单次回复 ≤600 字。
 """
         mem = (
             f"# {ext['name']} — MEMORY（初始种子）\n\n"
             f"- 仓库：`{ext['repo_path']}`（分支 `{ext['branch']}`），职责：{ext['scope']}。\n"
-            f"- 总控出口：`{mgr}`（2A 统一纳管）；本仓单测与自审自负兜底。\n"
+            f"- 总控出口：`{mgr}`（2A 统一纳管）；本仓单测与自审自负兜底（不过主仓 CR），跨仓大改编码前过 AT。\n"
             f"- 动态 Worker 锁模：`{dw_flags}`；严禁 {banned}。\n"
         )
         files[f"docs/orchestration/bot-profiles/{ext['folder']}/SOUL.md"] = soul
@@ -764,11 +849,16 @@ def build_automation_specs(cfg: dict[str, Any], target_root: Path) -> list[dict[
             "timezone": auto["timezone"],
             "precheck": f'python "{audit_script}" --quickwins-precheck',
             "prompt": (
-                f"每日微优化盘点触发：请读取 `{QUICKWINS_REL_PATH}` 的「一、待排期池」，"
-                f"核对优先级与预计实施时间点，输出一份 ≤400 字的排期建议回流 `{mgr}`（严禁直接向人类挂 Needs you）。"
+                f"每日微优化盘点触发：请读取 {QUICKWINS_REL_PATH} 的「一、待排期池」，"
+                f"核对优先级与预计实施时间点，输出一份 ≤400 字的打包排期建议回流 {mgr}（严禁直接向人类挂 Needs you）。"
             ),
         })
     return specs
+
+
+def ps_single_quote(s: str) -> str:
+    """PowerShell 单引号字面量转义（零反引号/变量展开陷阱）。"""
+    return "'" + s.replace("'", "''") + "'"
 
 
 def render_bootstrap_md(cfg: dict[str, Any], target_root: Path) -> str:
@@ -781,11 +871,11 @@ def render_bootstrap_md(cfg: dict[str, Any], target_root: Path) -> str:
     for sp in specs:
         cmd_blocks.append(
             "```powershell\n"
-            f'orca automations create --name "{sp["name"]}" --bot "{sp["bot"]}" '
-            f'--trigger "{sp["trigger"]}" --runs-in chat '
-            f'--precheck \'{sp["precheck"]}\' --precheck-timeout 15 '
-            f'--timezone "{sp["timezone"]}" --enabled '
-            f'--prompt "{sp["prompt"]}" --json\n'
+            f"orca automations create --name {ps_single_quote(sp['name'])} --bot {ps_single_quote(sp['bot'])} "
+            f"--trigger {ps_single_quote(sp['trigger'])} --runs-in chat "
+            f"--precheck {ps_single_quote(sp['precheck'])} --precheck-timeout 15 "
+            f"--timezone {ps_single_quote(sp['timezone'])} --enabled "
+            f"--prompt {ps_single_quote(sp['prompt'])} --json\n"
             "```"
         )
 
@@ -906,6 +996,7 @@ def setup_orca_automations(cfg: dict[str, Any], target_root: Path, dry_run: bool
 
 
 def build_render_plan(cfg: dict[str, Any], target_root: Path) -> dict[str, str]:
+    ev_dir = cfg["qa_mode"]["evidence_dir"]
     plan: dict[str, str] = {
         "docs/orchestration/README.md": render_readme_md(cfg),
         "docs/orchestration/MANAGER.md": render_manager_md(cfg),
@@ -916,6 +1007,8 @@ def build_render_plan(cfg: dict[str, Any], target_root: Path) -> dict[str, str]:
         QUICKWINS_REL_PATH: render_quickwins_md(cfg),
         "docs/orchestration/scripts/orca-trace-audit.py": render_audit_script(cfg),
         "docs/orchestration/BOOTSTRAP-ORCA.md": render_bootstrap_md(cfg, target_root),
+        "docs/orchestration/reports/.gitkeep": "",
+        f"{ev_dir}/.gitkeep": "",
     }
     plan.update(render_bot_profiles(cfg))
     return plan
@@ -928,6 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="渲染 Orca 多 Agent 团队文档、Bot 画像与项目隔离审计脚本")
     parser.add_argument("--config", required=True, help="team.yaml 或 team.json 路径")
     parser.add_argument("--target", help="覆盖 config 中 project.repo_path 的目标输出目录")
+    parser.add_argument("--check", action="store_true", help="仅校验配置文件合法性与隔离边界，不渲染文件")
     parser.add_argument("--dry-run", action="store_true", help="仅预览变更清单，不写入任何文件")
     parser.add_argument("--force", action="store_true", help="强制覆盖已存在的动态台账（BACKLOG/微优化池/回归清单）")
     parser.add_argument("--sync-bots", action="store_true", help="将渲染后的 SOUL.md 同步到已存在的 ~/.orca/bots/<folder>/")
@@ -936,6 +1030,15 @@ def main(argv: list[str] | None = None) -> int:
 
     raw_cfg = load_config(Path(args.config).resolve())
     cfg = normalize_and_validate(raw_cfg, args.target)
+
+    if args.check:
+        kws, exact_paths = derive_worktree_matchers(cfg)
+        print(f"[CHECK OK] {cfg['project']['name']}（前缀 {cfg['project']['prefix']}，预设 {cfg['preset']}）")
+        print(f"  职能 Bot: {len(cfg['staff_bots'])} | 开发线: {len(cfg['lines'])} | 外部仓: {len(cfg['external_repos'])}")
+        print(f"  隔离段关键词: {kws}")
+        print(f"  精确路径前缀: {exact_paths}")
+        return 0
+
     target_root = Path(cfg["project"]["repo_path"]).resolve()
     plan = build_render_plan(cfg, target_root)
 

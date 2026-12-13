@@ -9,7 +9,7 @@
 |---|---|---|---|
 | **[presets/lite.yaml](presets/lite.yaml)** | 小项目 / 单仓快速迭代 | `Manager` / `PM` / `CR` / `QA`（4 席） | 1–2 条开发线 |
 | **[presets/standard.yaml](presets/standard.yaml)** | 标准前后端 / 中型应用 | `Manager` / `PM` / `AT` / `CR` / `QA` / `Ops`（6 席） | 前端 / 后端 / 底座 2–4 条线 |
-| **[presets/flagship.yaml](presets/flagship.yaml)** | 旗舰多端多仓（Commergent 同款） | 全 7 职能（含人类按需呼起 `UI`）+ 外部独立仓 Bot | 桌面/端侧多线 + 云端独立仓单线 |
+| **[presets/flagship.yaml](presets/flagship.yaml)** | 旗舰多端多仓（多线 + 独立服务端/AI 仓） | 全 7 职能（含人类按需呼起 `UI`）+ 外部独立仓 Bot | 桌面/端侧多线 + 云端独立仓单线 |
 
 ## 3 步给新项目建团队
 
