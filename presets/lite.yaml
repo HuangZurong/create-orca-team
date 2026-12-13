@@ -1,0 +1,76 @@
+# 轻量预设（4 Bot + 1–2 开发线）：适合单仓快速迭代、工具类/MVP 项目
+preset: lite
+
+project:
+  name: MyProject
+  brand: MyProduct
+  slug: myproject                   # 英文短标识（用于隔离看门狗状态文件）
+  prefix: "【MP】"                   # Bot 名称前缀（用于隔离多项目扫描，必填且唯一）
+  group_name: "【MyProject】Dev"    # Orca Bot Group 名称
+  repo_path: "D:/workspace/code/myproject"
+  main_branch: main
+  version: "0.1.0"
+
+models:
+  manager_note: "保持高配主力模型（以 Orca 界面实配为准）"
+  dynamic_worker:
+    agent: antigravity
+    model: gemini-4-neon
+    effort: high
+  banned_models:
+    - "dsh / DeepSeek"
+
+# 启用的职能 Bot（按需增删：manager/pm/at/ui/cr/qa/ops）
+staff_bots:
+  - key: manager
+    folder: mp-manager
+    name: "【MP】Manager"
+    enabled: true
+  - key: pm
+    folder: mp-pm
+    name: "【MP】PM"
+    enabled: true
+  - key: cr
+    folder: mp-cr
+    name: "【MP】CR"
+    enabled: true
+  - key: qa
+    folder: mp-qa
+    name: "【MP】QA"
+    enabled: true
+
+# 业务开发线（每个 worktree 独立分支、单写者防撞）
+lines:
+  - id: core
+    name: "Core线"
+    branch: "dev-0.1.0-Core"
+    worktree: "D:/workspace/code/myproject"
+    scope: "核心业务代码与单元测试"
+    whitelist:
+      - "src/**"
+      - "tests/**"
+    forbidden:
+      - "docs/orchestration/**"
+    gates:
+      - "npm test"
+      - "npm run build"
+
+external_repos: []
+
+qa_mode:
+  type: web_or_cli                  # desktop_cdp | web_or_cli
+  cdp_port: null
+  evidence_dir: "docs/orchestration/reports/evidence"
+
+automations:
+  watchdog_cron: "*/5 * * * *"
+  quickwins_cron: "0 20 * * *"
+  quiet_hours: "23:30-08:30"
+  timezone: "Asia/Shanghai"
+
+redlines:
+  forbidden_paths:
+    - ".env"
+  forbidden_copy: []
+  commit_no_ai_mention: true
+  require_gate2_for_push: true

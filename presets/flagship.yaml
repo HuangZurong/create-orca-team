@@ -1,0 +1,121 @@
+# 旗舰多仓预设（7 职能含按需 UI + 端侧多线 + 外部独立仓）：Commergent 同款实战架构
+preset: flagship
+
+project:
+  name: FlagshipApp
+  brand: "旗舰品牌名"
+  slug: flagship
+  prefix: "【FS】"
+  group_name: "【Flagship】v1.0-Dev"
+  repo_path: "D:/workspace/code/flagship-desktop"
+  main_branch: master
+  version: "1.0.0"
+
+models:
+  manager_note: "总控锁定高配 Antigravity (Gemini 4 Neon XHigh)，其余常驻 Bot 以 Orca 实配为准"
+  dynamic_worker:
+    agent: antigravity
+    model: gemini-4-neon
+    effort: high
+  banned_models:
+    - "dsh / DeepSeek"
+
+staff_bots:
+  - key: manager
+    folder: fs-manager
+    name: "【FS】Manager"
+    enabled: true
+  - key: pm
+    folder: fs-pm
+    name: "【FS】PM"
+    enabled: true
+  - key: at
+    folder: fs-at
+    name: "【FS】AT"
+    enabled: true
+  - key: ui
+    folder: fs-ui
+    name: "【FS】UI"
+    enabled: true        # 仅人类主动呼起：原型设计 / 整体交付 / 老板点名
+  - key: cr
+    folder: fs-cr
+    name: "【FS】CR"
+    enabled: true
+  - key: qa
+    folder: fs-qa
+    name: "【FS】QA"
+    enabled: true
+  - key: ops
+    folder: fs-ops
+    name: "【FS】Ops"
+    enabled: true
+
+lines:
+  - id: app
+    name: "App线"
+    branch: "dev-1.0.0-App"
+    worktree: "C:/Users/you/worktrees/flagship/app"
+    scope: "应用壳、导航、公共组件、用户中心与全局路由"
+    whitelist:
+      - "ui/src/layouts/**"
+      - "ui/src/pages/settings/**"
+      - "src-tauri/src/shell/**"
+    forbidden:
+      - "src-tauri/src/agent/**"
+    gates:
+      - "cd ui && npx tsc --noEmit && npx vitest run --maxWorkers=4 && npm run build"
+
+  - id: agent
+    name: "Agent线"
+    branch: "dev-1.0.0-Agent"
+    worktree: "C:/Users/you/worktrees/flagship/agent"
+    scope: "智能体编排、核心业务技能与对应业务页面"
+    whitelist:
+      - "src-tauri/src/agent/**"
+      - "ui/src/pages/agent/**"
+      - "skills/**"
+    forbidden:
+      - "ui/src/layouts/**"
+    gates:
+      - "cargo clippy -- -D warnings"
+      - "cargo test"
+
+external_repos:
+  - key: server
+    folder: fs-server
+    name: "【FS】Server"
+    repo_path: "D:/workspace/code/flagship-server"
+    branch: master
+    scope: "云端网关、计费账本、发布中心、OSS 托管与测试服容器部署"
+    gates:
+      - "bash scripts/ci.sh"
+
+  - key: ai-service
+    folder: fs-ai
+    name: "【FS】AI"
+    repo_path: "D:/workspace/code/flagship-ai"
+    branch: main
+    scope: "独立 AI 推理/生成微服务与 staging 联调"
+    gates:
+      - "ruff check . && pytest"
+
+qa_mode:
+  type: desktop_cdp
+  cdp_port: 9222
+  evidence_dir: "docs/orchestration/reports/evidence"
+
+automations:
+  watchdog_cron: "*/5 * * * *"
+  quickwins_cron: "0 20 * * *"
+  quiet_hours: "23:30-08:30"
+  timezone: "Asia/Shanghai"
+
+redlines:
+  forbidden_paths:
+    - "docs/敏感资料/**"
+    - ".env"
+  forbidden_copy:
+    - "旧品牌名"
+    - "request_id"
+  commit_no_ai_mention: true
+  require_gate2_for_push: true

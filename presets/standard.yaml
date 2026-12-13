@@ -1,0 +1,94 @@
+# 标准预设（6 Bot + 前后端多线）：适合前后端分离 / 标准商业 Web 或桌面项目
+preset: standard
+
+project:
+  name: MyApp
+  brand: MyApp
+  slug: myapp
+  prefix: "【MA】"
+  group_name: "【MyApp】v1.0-Dev"
+  repo_path: "D:/workspace/code/myapp"
+  main_branch: main
+  version: "1.0.0"
+
+models:
+  manager_note: "保持高配主力模型（以 Orca 界面实配为准）"
+  dynamic_worker:
+    agent: antigravity
+    model: gemini-4-neon
+    effort: high
+  banned_models:
+    - "dsh / DeepSeek"
+
+staff_bots:
+  - key: manager
+    folder: ma-manager
+    name: "【MA】Manager"
+    enabled: true
+  - key: pm
+    folder: ma-pm
+    name: "【MA】PM"
+    enabled: true
+  - key: at
+    folder: ma-at
+    name: "【MA】AT"
+    enabled: true
+  - key: cr
+    folder: ma-cr
+    name: "【MA】CR"
+    enabled: true
+  - key: qa
+    folder: ma-qa
+    name: "【MA】QA"
+    enabled: true
+  - key: ops
+    folder: ma-ops
+    name: "【MA】Ops"
+    enabled: true
+
+lines:
+  - id: web
+    name: "Frontend线"
+    branch: "dev-1.0.0-Frontend"
+    worktree: "C:/Users/you/worktrees/myapp/frontend"
+    scope: "前端页面、状态管理、交互组件与前端单测"
+    whitelist:
+      - "web/**"
+    forbidden:
+      - "server/**"
+      - "infra/**"
+    gates:
+      - "cd web && npx tsc --noEmit && npm test && npm run build"
+
+  - id: api
+    name: "Backend线"
+    branch: "dev-1.0.0-Backend"
+    worktree: "C:/Users/you/worktrees/myapp/backend"
+    scope: "服务端 API、数据库迁移、领域逻辑与后端单测"
+    whitelist:
+      - "server/**"
+    forbidden:
+      - "web/**"
+    gates:
+      - "cd server && go test ./..."
+
+external_repos: []
+
+qa_mode:
+  type: web_or_cli
+  cdp_port: null
+  evidence_dir: "docs/orchestration/reports/evidence"
+
+automations:
+  watchdog_cron: "*/5 * * * *"
+  quickwins_cron: "0 20 * * *"
+  quiet_hours: "23:30-08:30"
+  timezone: "Asia/Shanghai"
+
+redlines:
+  forbidden_paths:
+    - ".env"
+    - "secrets/**"
+  forbidden_copy: []
+  commit_no_ai_mention: true
+  require_gate2_for_push: true
