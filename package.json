@@ -7,11 +7,14 @@
     "orca-team": "./bin/orca-team.mjs",
     "create-orca-team": "./bin/orca-team.mjs"
   },
+  "scripts": {
+    "test": "python -m unittest discover -s tests -v"
+  },
   "files": [
     "bin/",
     "docs/",
     "presets/",
-    "scripts/",
+    "scripts/*.py",
     "README.md"
   ],
   "engines": {

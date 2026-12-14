@@ -357,6 +357,9 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             "开店啦",
             "Commergent",
             "【CG】",
+            "workspace\\code\\pai",
+            "workspace/code/pai",
+            "hzr.HZR",
         ]
         for path in TEMPLATE_ROOT.rglob("*"):
             if not path.is_file():
