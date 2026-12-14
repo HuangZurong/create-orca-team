@@ -241,6 +241,58 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertEqual(r_match.returncode, 0, msg=r_match.stderr + r_match.stdout)
             self.assertIn("旧服务器地址", r_match.stdout)
 
+    def test_orca_team_cli_end_to_end(self) -> None:
+        cli = TEMPLATE_ROOT / "bin" / "orca-team.mjs"
+        with tempfile.TemporaryDirectory() as tmp:
+            proj_dir = Path(tmp) / "OrderHub"
+            proj_dir.mkdir()
+            (proj_dir / "package.json").write_text(
+                json.dumps({"name": "order-hub", "scripts": {"test": "vitest run", "build": "vite build"}}),
+                encoding="utf-8",
+            )
+
+            # 1. orca-team init -y generates team.yaml + full orchestration suite
+            r_init = subprocess.run(
+                ["node", str(cli), "init", str(proj_dir), "-y", "--preset", "standard", "--prefix", "【OH】"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(r_init.returncode, 0, msg=r_init.stderr + r_init.stdout)
+            team_yaml = proj_dir / "team.yaml"
+            self.assertTrue(team_yaml.exists())
+            yaml_txt = team_yaml.read_text(encoding="utf-8")
+            self.assertIn("【OH】Manager", yaml_txt)
+            self.assertIn("npm test", yaml_txt)
+            self.assertTrue((proj_dir / "docs/orchestration/README.md").exists())
+            self.assertTrue((proj_dir / "docs/orchestration/bot-profiles/oh-manager/SOUL.md").exists())
+
+            # 2. Re-running init -y without --force refuses to overwrite existing team.yaml
+            r_dup = subprocess.run(
+                ["node", str(cli), "init", str(proj_dir), "-y"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertNotEqual(r_dup.returncode, 0)
+
+            # 3. orca-team check & sync --dry-run & audit --quickwins-precheck
+            r_chk = subprocess.run(
+                ["node", str(cli), "check", str(proj_dir)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(r_chk.returncode, 0, msg=r_chk.stderr + r_chk.stdout)
+            self.assertIn("[CHECK OK]", r_chk.stdout)
+
+            r_sync = subprocess.run(
+                ["node", str(cli), "sync", str(proj_dir), "--dry-run"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(r_sync.returncode, 0, msg=r_sync.stderr + r_sync.stdout)
+            self.assertIn("[PRESERVE]", r_sync.stdout)
+
+            r_audit = subprocess.run(
+                ["node", str(cli), "audit", str(proj_dir), "--quickwins-precheck"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(r_audit.returncode, 1, msg=r_audit.stderr + r_audit.stdout)
+
     def test_no_private_project_leakage_in_template_repo(self) -> None:
         forbidden_tokens = [
             "cpolar.cn",

@@ -1,0 +1,28 @@
+{
+  "name": "orca-team",
+  "version": "1.0.0",
+  "description": "交互式 Orca 多智能体研发团队（Bots + Workers）脚手架与治理 CLI",
+  "type": "module",
+  "bin": {
+    "orca-team": "./bin/orca-team.mjs",
+    "create-orca-team": "./bin/orca-team.mjs"
+  },
+  "files": [
+    "bin/",
+    "docs/",
+    "presets/",
+    "scripts/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "orca",
+    "multi-agent",
+    "cli",
+    "scaffold",
+    "orchestration"
+  ],
+  "license": "MIT"
+}
