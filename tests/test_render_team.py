@@ -293,6 +293,62 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             )
             self.assertEqual(r_audit.returncode, 1, msg=r_audit.stderr + r_audit.stdout)
 
+    def test_step_by_step_interactive_wizard_with_backtrack_and_custom_items(self) -> None:
+        cli = TEMPLATE_ROOT / "bin" / "orca-team.mjs"
+        with tempfile.TemporaryDirectory() as tmp:
+            proj_dir = Path(tmp) / "ShopFlow"
+            proj_dir.mkdir()
+            # Pipe answers step-by-step through Steps 1..6, jump back to Step 1, then confirm render
+            answers = "\n".join([
+                # Step 1: name, brand, slug, prefix, mainBranch
+                "ShopFlow", "商流助手", "shopflow", "【SF】", "main",
+                # Step 2: preset=2 (standard), staff multiselect=manager,pm,at,cr,qa (drop ops)
+                "2", "manager,pm,at,cr,qa",
+                # Step 3: mode=2 (custom lines), line 1 (name, id, scope, wl, gates, more=y), line 2 (..., more=n)
+                "2",
+                "前端线", "fe", "前端页面与组件", "web/**", "pnpm test", "y",
+                "后端线", "be", "服务端接口", "api/**", "go test ./...", "n",
+                # Step 4: mode=2 (add 1 custom external repo), key, name, repo_path, branch, scope, gates, more=n
+                "2",
+                "gateway", "Gateway", f"{Path(tmp).as_posix()}/shopflow-gateway", "master", "网关鉴权与路由", "pytest", "n",
+                # Step 5: qa=1 (web_or_cli), model, effort=1 (high), quietHours, forbiddenPaths, forbiddenCopy
+                "1", "gemini-4-neon", "1", "23:00-08:00", ".env, secrets/**", "内部代号",
+                # Step 6: choose 3 (edit Step 1!) -> tweak name/brand/slug/prefix/branch -> choose 1 (render) -> automations=n
+                "3",
+                "ShopFlowPro", "商流专业版", "shopflow", "【SF】", "main",
+                "1",
+                "n",
+            ]) + "\n"
+
+            res = subprocess.run(
+                ["node", str(cli), "init", str(proj_dir)],
+                input=answers,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+            self.assertIn("Step 1/6", res.stdout)
+            self.assertIn("Step 6/6", res.stdout)
+
+            yaml_txt = (proj_dir / "team.yaml").read_text(encoding="utf-8")
+            self.assertIn("name: ShopFlowPro", yaml_txt)
+            self.assertIn("【SF】AT", yaml_txt)
+            self.assertNotIn("【SF】Ops", yaml_txt)
+            self.assertIn("【SF】Gateway", yaml_txt)
+            self.assertIn("23:00-08:00", yaml_txt)
+            self.assertIn("内部代号", yaml_txt)
+
+            # Verify rendered profiles match trimmed staff + custom external repo
+            profiles = proj_dir / "docs/orchestration/bot-profiles"
+            self.assertTrue((profiles / "sf-manager/SOUL.md").exists())
+            self.assertTrue((profiles / "sf-at/SOUL.md").exists())
+            self.assertFalse((profiles / "sf-ops/SOUL.md").exists())
+            self.assertTrue((profiles / "sf-gateway/SOUL.md").exists())
+
+            line_doc = (proj_dir / "docs/orchestration/LINE-BOTS.md").read_text(encoding="utf-8")
+            self.assertIn("前端线", line_doc)
+            self.assertIn("后端线", line_doc)
+            self.assertIn("【SF】Gateway", line_doc)
+
     def test_no_private_project_leakage_in_template_repo(self) -> None:
         forbidden_tokens = [
             "cpolar.cn",
