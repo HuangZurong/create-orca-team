@@ -16,7 +16,7 @@
 
 ### 2. 拉取仓库并全局链接
 ```powershell
-git clone <your-repo-url> create-orca-team
+git clone git@github.com:HuangZurong/create-orca-team.git
 cd create-orca-team
 
 # 全局注册 orca-team 与 create-orca-team 命令
