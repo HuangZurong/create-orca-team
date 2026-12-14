@@ -104,11 +104,14 @@ def load_bot_maps(appdata: Path) -> tuple[dict[str, str], dict[str, str], set[st
     if not con:
         return bot_names, ws_to_bot, proj_bot_ids
     try:
-        row = con.execute(
-            "SELECT payload FROM profile_state_documents WHERE domain='bots'"
-        ).fetchone()
-        if row and row[0]:
-            for b in json.loads(row[0]):
+        for (payload,) in con.execute(
+            "SELECT payload FROM profile_state_documents WHERE domain IN ('bots', 'botsNewerAgents')"
+        ).fetchall():
+            if not payload:
+                continue
+            for b in json.loads(payload):
+                if not isinstance(b, dict):
+                    continue
                 bid = b.get("id")
                 name = b.get("name") or str(bid)[:8]
                 if bid:

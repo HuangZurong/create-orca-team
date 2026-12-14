@@ -784,12 +784,17 @@ def render_bot_profiles(cfg: dict[str, Any]) -> dict[str, str]:
                 [f"总控出口：`{mgr}`；严禁挂 `Needs you`；单条回复 ≤600 字。"],
             ),
         )
+        role_rules = "\n".join(f"- {x}" for x in bullets)
         soul = f"""# {b['name']} — SOUL
 
 {intro}
 
+## 独家边界与红线
+{role_rules}
+
 ## 协作铁律
 - 唯一真相源：`{p['repo_path']}/docs/orchestration/README.md`
+- 项目专属上下文：`{p['repo_path']}/docs/orchestration/PROJECT-CONTEXT.md`（若存在则冷启动必读）
 - 严禁越界干其他职能的活；不编造未实测结论；保持唯一主窗口不裂窗。
 - 说话简洁直给，优先结论后细节，单次消息 ≤600 字。
 """

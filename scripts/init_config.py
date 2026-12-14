@@ -41,11 +41,14 @@ def list_existing_prefixes() -> list[str]:
     prefixes: set[str] = set()
     con = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
     try:
-        row = con.execute(
-            "SELECT payload FROM profile_state_documents WHERE domain='bots'"
-        ).fetchone()
-        if row and row[0]:
-            for b in json.loads(row[0]):
+        for (payload,) in con.execute(
+            "SELECT payload FROM profile_state_documents WHERE domain IN ('bots', 'botsNewerAgents')"
+        ).fetchall():
+            if not payload:
+                continue
+            for b in json.loads(payload):
+                if not isinstance(b, dict):
+                    continue
                 name = str(b.get("name") or "")
                 m = re.match(r"^(【[^】]+】|\[[^\]]+\])", name.strip())
                 if m:

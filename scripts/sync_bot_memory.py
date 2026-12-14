@@ -73,11 +73,20 @@ def discover_bots() -> list[dict[str, str]]:
                         if fid and fpath:
                             fws_map[str(fid)] = str(fpath)
 
-                row_b = con.execute(
-                    "SELECT payload FROM profile_state_documents WHERE domain='bots'"
-                ).fetchone()
-                if row_b and row_b[0]:
-                    for b in json.loads(row_b[0]):
+                seen_ids: set[str] = set()
+                for (payload,) in con.execute(
+                    "SELECT payload FROM profile_state_documents WHERE domain IN ('bots', 'botsNewerAgents')"
+                ).fetchall():
+                    if not payload:
+                        continue
+                    for b in json.loads(payload):
+                        if not isinstance(b, dict):
+                            continue
+                        bid = str(b.get("id") or "")
+                        if bid and bid in seen_ids:
+                            continue
+                        if bid:
+                            seen_ids.add(bid)
                         name = str(b.get("name") or "").strip()
                         if not name:
                             continue
@@ -87,6 +96,8 @@ def discover_bots() -> list[dict[str, str]]:
                             dir_path = fws_map[fws_id]
                         elif b.get("workspacePath"):
                             dir_path = str(b["workspacePath"])
+                        elif b.get("folder") and (bots_root / str(b["folder"])).exists():
+                            dir_path = str(bots_root / str(b["folder"]))
                         elif b.get("slug") and (bots_root / str(b["slug"])).exists():
                             dir_path = str(bots_root / str(b["slug"]))
                         results.append({"name": name, "dir": dir_path})
