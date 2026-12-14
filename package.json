@@ -11,6 +11,7 @@
     "test": "python -m unittest discover -s tests -v"
   },
   "files": [
+    "assets/",
     "bin/",
     "docs/",
     "presets/",

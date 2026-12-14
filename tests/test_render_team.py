@@ -129,6 +129,7 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                     for folder in expected_folders:
                         self.assertTrue((out_dir / "docs/orchestration/bot-profiles" / folder / "SOUL.md").exists())
                         self.assertTrue((out_dir / "docs/orchestration/bot-profiles" / folder / "MEMORY.md").exists())
+                        self.assertTrue((out_dir / "docs/orchestration/bot-profiles" / folder / "avatar.png").exists())
 
                     audit_py = out_dir / "docs/orchestration/scripts/orca-trace-audit.py"
                     audit_src = audit_py.read_text(encoding="utf-8")

@@ -30,6 +30,7 @@ from typing import Any
 
 TEMPLATE_ROOT = Path(__file__).resolve().parents[1]
 AUDIT_TEMPLATE_PATH = TEMPLATE_ROOT / "scripts" / "orca-trace-audit.template.py"
+AVATARS_DIR = TEMPLATE_ROOT / "assets" / "avatars"
 QUICKWINS_REL_PATH = "docs/开发计划/顺手微优化池.md"
 
 MUTABLE_LEDGER_PATHS = {
@@ -861,11 +862,51 @@ def ps_single_quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+def resolve_avatar_source(role_key: str) -> Path | None:
+    if not AVATARS_DIR.exists():
+        return None
+    k = role_key.strip().lower()
+    exact = AVATARS_DIR / f"{k}.png"
+    if exact.exists():
+        return exact
+    alias_rules = [
+        (("ai", "aigc", "llm", "ml", "model"), "ai.png"),
+        (("gateway", "newapi", "api", "proxy", "router"), "gateway.png"),
+        (("server", "backend", "cloud", "srv"), "server.png"),
+    ]
+    for keywords, fname in alias_rules:
+        if any(tok in k for tok in keywords):
+            cand = AVATARS_DIR / fname
+            if cand.exists():
+                return cand
+    return None
+
+
+def build_avatar_plan(cfg: dict[str, Any]) -> dict[str, Path]:
+    plan: dict[str, Path] = {}
+    for b in cfg["staff_bots"]:
+        src = resolve_avatar_source(b["key"])
+        if src:
+            plan[f"docs/orchestration/bot-profiles/{b['folder']}/avatar.png"] = src
+    for ext in cfg["external_repos"]:
+        src = resolve_avatar_source(ext["key"]) or resolve_avatar_source(ext["name"])
+        if src:
+            plan[f"docs/orchestration/bot-profiles/{ext['folder']}/avatar.png"] = src
+    return plan
+
+
 def render_bootstrap_md(cfg: dict[str, Any], target_root: Path) -> str:
     p = cfg["project"]
     specs = build_automation_specs(cfg, target_root)
-    bot_list = [f"- `{b['name']}` → `docs/orchestration/bot-profiles/{b['folder']}/{{SOUL.md,MEMORY.md}}`" for b in cfg["staff_bots"]]
-    bot_list += [f"- `{e['name']}` → `docs/orchestration/bot-profiles/{e['folder']}/{{SOUL.md,MEMORY.md}}`" for e in cfg["external_repos"]]
+    avatars = build_avatar_plan(cfg)
+
+    def _profile_line(name: str, folder: str) -> str:
+        has_av = f"docs/orchestration/bot-profiles/{folder}/avatar.png" in avatars
+        items = "SOUL.md,MEMORY.md,avatar.png" if has_av else "SOUL.md,MEMORY.md"
+        return f"- `{name}` → `docs/orchestration/bot-profiles/{folder}/{{{items}}}`"
+
+    bot_list = [_profile_line(b["name"], b["folder"]) for b in cfg["staff_bots"]]
+    bot_list += [_profile_line(e["name"], e["folder"]) for e in cfg["external_repos"]]
 
     cmd_blocks = []
     for sp in specs:
@@ -1065,6 +1106,7 @@ def main(argv: list[str] | None = None) -> int:
 
     target_root = Path(cfg["project"]["repo_path"]).resolve()
     plan = build_render_plan(cfg, target_root)
+    avatar_plan = build_avatar_plan(cfg)
 
     created = updated = preserved = 0
     mode_tag = " [DRY-RUN]" if args.dry_run else ""
@@ -1089,7 +1131,21 @@ def main(argv: list[str] | None = None) -> int:
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(content, encoding="utf-8")
 
-    print(f"\n汇总：新建 {created}，更新 {updated}，保留台账 {preserved}（共 {len(plan)} 项）")
+    for rel, src in sorted(avatar_plan.items()):
+        dst = target_root / rel
+        exists = dst.exists()
+        action = "UPDATE" if exists else "CREATE"
+        if exists:
+            updated += 1
+        else:
+            created += 1
+        print(f"  [{action}] {rel}")
+        if not args.dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    total_items = len(plan) + len(avatar_plan)
+    print(f"\n汇总：新建 {created}，更新 {updated}，保留台账 {preserved}（共 {total_items} 项）")
 
     if args.sync_bots:
         sync_existing_bot_souls(cfg, target_root, dry_run=args.dry_run)
