@@ -1,4 +1,4 @@
-# Orca Multi-Agent Team Template (`orca-team`)
+# create-orca-team (`orca-team`)
 
 > 一套在真实多线、多仓生产研发中打磨定型的 **Orca Bots + Workers 多智能体研发团队脚手架**。
 > 在任意项目目录敲一条 `orca-team`，6 步交互式向导即可生成全套协同宪章、Bot `SOUL.md`/`MEMORY.md`、项目隔离的 5 分钟零 Token 看门狗、每日顺手微优化盘点任务与官方防复活记忆清理工具。
@@ -16,10 +16,10 @@
 
 ### 2. 拉取仓库并全局链接
 ```powershell
-git clone <your-repo-url> orca-team-template
-cd orca-team-template
+git clone <your-repo-url> create-orca-team
+cd create-orca-team
 
-# 全局注册 orca-team（以及 create-orca-team）命令
+# 全局注册 orca-team 与 create-orca-team 命令
 npm link
 ```
 
@@ -31,8 +31,9 @@ orca-team --version
 
 > **更新与卸载**
 > - **更新**：`npm link` 为软链接，在模板仓库内 `git pull` 后全局命令即刻生效，无需重新安装。
-> - **卸载**：运行 `npm unlink -g orca-team` 即可干净移除。
-> - **不装全局也能用**：直接运行 `python <path-to-orca-team-template>/scripts/render_team.py --config <team.yaml>`。
+> - **卸载**：运行 `npm unlink -g create-orca-team` 即可干净移除。
+> - **发布到 npm / 私有源后**：可直接使用 `pnpm create orca-team` / `npm create orca-team` / `npx create-orca-team`。
+> - **不装全局也能用**：直接运行 `python <path-to-create-orca-team>/scripts/render_team.py --config <team.yaml>`。
 
 ---
 
@@ -100,7 +101,7 @@ orca-team memory --bot "【前缀】Manager" --match "过期关键词" --dry-run
 ## 五、仓库结构与本地验证
 
 ```text
-orca-team-template/
+create-orca-team/
 ├─ bin/orca-team.mjs                    # 零依赖 Node.js 6 步交互式 CLI 入口
 ├─ docs/GOVERNANCE-CORE.md              # 通用治理宪章（1A/2A/3A/4A + 6 条铁律）
 ├─ presets/{lite,standard,flagship}.yaml

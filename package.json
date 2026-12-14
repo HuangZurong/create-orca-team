@@ -1,5 +1,5 @@
 {
-  "name": "orca-team",
+  "name": "create-orca-team",
   "version": "1.0.0",
   "description": "交互式 Orca 多智能体研发团队（Bots + Workers）脚手架与治理 CLI",
   "type": "module",

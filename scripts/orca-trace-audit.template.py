@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Orca 多 Agent 团队全链路与 Manager 可控性只读体检脚本（项目隔离通用版）。
-由 orca-team-template 自动生成，纯只读访问 %APPDATA%\\orca\\ 下的本地 SQLite（?mode=ro），零依赖、零副作用。
+由 create-orca-team 自动生成，纯只读访问 %APPDATA%\\orca\\ 下的本地 SQLite（?mode=ro），零依赖、零副作用。
 
 用法：
   python docs/orchestration/scripts/orca-trace-audit.py                     # 近 24h 链路体检 + 全量悬案

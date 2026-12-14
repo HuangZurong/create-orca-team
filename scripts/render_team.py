@@ -337,7 +337,7 @@ def render_readme_md(cfg: dict[str, Any]) -> str:
 
     return f"""# {p['name']}（{p['brand']}）Orca 多 Agent 协同总控指南
 
-> 本文件由 `orca-team-template`（预设：`{cfg['preset']}`）生成，是本项目团队边界与协作宪章的唯一真相源（SSOT）。
+> 本文件由 `create-orca-team`（预设：`{cfg['preset']}`）生成，是本项目团队边界与协作宪章的唯一真相源（SSOT）。
 > Bot 分组：`{p['group_name']}` ｜ 命名隔离前缀：`{p['prefix']}` ｜ 主仓：`{p['repo_path']}`（主干 `{p['main_branch']}`）
 
 ## 一、零重叠职能 Bot 矩阵
