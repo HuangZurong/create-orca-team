@@ -62,7 +62,30 @@ orca-team
 
 ---
 
-## 三、3 档开箱预设
+## 三、在 Orca 客户端手动创建 Bot 并上线（必看）
+
+> **说明**：目前 Orca 官方 CLI 暂不提供 `bot create` / `group create` 子命令，因此「建分组与建 Bot」这一步需要在 Orca 桌面端界面手动完成，其余文档、人设同步与定时任务均可由 `orca-team` 一键自动化。
+
+按以下 **3 步** 在 Orca 完成团队落位：
+
+1. **在 Orca 界面建分组与 Bot**：
+   - 打开目标项目生成的 `docs/orchestration/BOOTSTRAP-ORCA.md`；
+   - 在 Orca 侧边栏新建对应的 Bot Group（如 `【XX】v1.0-Dev`）；
+   - 按清单逐个新建同名 Bot（**名称必须带项目唯一隔离前缀**，例如 `【XX】Manager`、`【XX】PM`、`【XX】CR`、`【XX】QA`……），建议将对应 Bot 的工作目录/模型按需配好（总控配主力高配模型，其余常驻 Bot 按实配即可）。
+2. **一键灌入 `SOUL.md` 并挂载零 Token 定时任务**：
+   ```powershell
+   cd /path/to/your-project
+   orca-team sync --sync-bots --setup-automations
+   ```
+   - `--sync-bots`：将渲染好的各 Bot `SOUL.md` 自动同步到本机已创建的 `~/.orca/bots/<folder>/SOUL.md`（不暴力覆盖已有 `MEMORY.md`）；
+   - `--setup-automations`：幂等注册本项目专属的 **5 分钟进度看门狗** 与 **每日微优化池盘点**（无异常 0 Token 跳过）。
+3. **发送冷启动激活话术（零失忆上岗）**：
+   - 直接复制 `docs/orchestration/BOOTSTRAP-ORCA.md` 里为每个 Bot 生成的冷启动话术，发给对应 Bot 作为第一条消息；
+   - 各 Bot 读取自身 `SOUL.md` / `MEMORY.md` 与 `docs/orchestration/` 宪章后回复 2–3 句职责确认，即可正式开工。
+
+---
+
+## 四、3 档开箱预设
 
 | 预设 | 适用规模 | 默认职能 Bot | 典型线结构 |
 | :--- | :--- | :--- | :--- |
@@ -72,7 +95,7 @@ orca-team
 
 ---
 
-## 四、生成产物与日常命令
+## 五、生成产物与日常命令
 
 渲染产物全部落在目标项目仓内，不污染其他项目：
 - `team.yaml` — 唯一项目配置清单（修改后随时运行 `orca-team sync`）
@@ -98,7 +121,7 @@ orca-team memory --bot "【前缀】Manager" --match "过期关键词" --dry-run
 
 ---
 
-## 五、仓库结构与本地验证
+## 六、仓库结构与本地验证
 
 ```text
 create-orca-team/

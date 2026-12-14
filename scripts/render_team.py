@@ -881,26 +881,50 @@ def render_bootstrap_md(cfg: dict[str, Any], target_root: Path) -> str:
 
     return f"""# {p['name']} Orca 团队上线引导（BOOTSTRAP-ORCA）
 
-## 第 1 步：在 Orca 创建 Bot 与分组
+## 第 1 步：在 Orca 桌面端手动创建分组与 Bot
+
+> 说明：目前 Orca 官方 CLI 暂不提供 `bot create` / `group create` 子命令，需在 Orca 客户端界面完成建 Bot，后续人设同步与定时任务均可由 `orca-team` 一键完成。
 
 1. 新建 Bot Group：`{p['group_name']}`。
-2. 按下表创建各 Bot，并将对应 `SOUL.md` / `MEMORY.md` 填入 Bot 配置（已有 Bot 可用 `render_team.py --sync-bots` 同步 `SOUL.md`）：
+2. 按下表逐个创建同名 Bot（**名称必须严格包含隔离前缀 `{p['prefix']}`**），建议目录名与下表一致：
 
 {chr(10).join(bot_list)}
 
-## 第 2 步：开启项目隔离的零 Token 自动化（可选，或直接加 `--setup-automations`）
+## 第 2 步：一键同步 `SOUL.md` 并开启项目隔离的零 Token 自动化
+
+建好 Bot 后，在项目根目录执行一条命令即可完成人设同步与定时任务挂载：
+
+```powershell
+orca-team sync --sync-bots --setup-automations
+```
+
+如需手动执行定时任务注册，可直接复制以下命令：
 
 {chr(10).join(cmd_blocks)}
 
-## 第 3 步：日常体检与记忆卫生
+## 第 3 步：给每个 Bot 发冷启动激活话术（首轮读档确认）
+
+将下方模板发给对应 Bot（将 `<folder>` 替换为上表对应目录名）作为第一条消息，让各 Bot 读档并 2 句话确认边界即可正式开工：
+
+```text
+【冷启动初始化 · 请先读档再确认职责】
+请只读读取以下文档并将核心职责与红线同步到你的 SOUL.md 与 MEMORY.md（纯初始化，暂不派单/不改代码）：
+1. {p['repo_path']}/docs/orchestration/bot-profiles/<folder>/SOUL.md
+2. {p['repo_path']}/docs/orchestration/bot-profiles/<folder>/MEMORY.md
+3. {p['repo_path']}/docs/orchestration/README.md
+4. {p['repo_path']}/docs/orchestration/STAFF-BOTS.md（总控请改读 MANAGER.md）
+读完用 2 句话确认你的职责边界与协作红线即可。
+```
+
+## 第 4 步：日常体检与记忆卫生
 
 - 链路与可控性只读体检：
   ```powershell
-  python docs/orchestration/scripts/orca-trace-audit.py --hours 24
+  orca-team audit --hours 24
   ```
 - 清理 Bot 重复或过时记忆（**严禁直接手删 `~/.orca/bots/*/MEMORY.md`**，否则 Orca 后台会自动复活）：
   ```powershell
-  python "{(TEMPLATE_ROOT / 'scripts/sync_bot_memory.py').as_posix()}" --audit-all --prefix "{p['prefix']}"
+  orca-team memory --audit-all --prefix "{p['prefix']}"
   ```
 """
 
