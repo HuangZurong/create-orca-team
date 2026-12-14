@@ -16,6 +16,7 @@ const TEMPLATE_ROOT = path.resolve(__dirname, "..");
 const RENDER_SCRIPT = path.join(TEMPLATE_ROOT, "scripts", "render_team.py");
 const SYNC_MEMORY_SCRIPT = path.join(TEMPLATE_ROOT, "scripts", "sync_bot_memory.py");
 const INIT_CONFIG_SCRIPT = path.join(TEMPLATE_ROOT, "scripts", "init_config.py");
+const DOCTOR_SCRIPT = path.join(TEMPLATE_ROOT, "scripts", "doctor_team.py");
 const PKG = JSON.parse(fs.readFileSync(path.join(TEMPLATE_ROOT, "package.json"), "utf8"));
 
 const USE_COLOR = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
@@ -434,7 +435,7 @@ function parseFlags(argv) {
         const key = tok.slice(2);
         const next = argv[i + 1];
         if (
-          ["dry-run", "force", "sync-bots", "setup-automations", "check", "audit-all", "dedupe", "include-exact", "all"].includes(key) ||
+          ["dry-run", "force", "sync-bots", "setup-worktrees", "setup-automations", "check", "strict", "audit-all", "dedupe", "include-exact", "all"].includes(key) ||
           !next ||
           next.startsWith("-")
         ) {
@@ -465,7 +466,8 @@ ${c.bold(c.cyan(`orca-team v${PKG.version}`))} — Orca 多智能体研发团队
 ${c.bold("用法:")}
   orca-team [目标目录]                 进入 6 步交互式向导（支持多选 Bot / 自定义线与外仓 / 回退修改）
   orca-team init [目标目录] [选项]     同上，支持 -y 非交互一键模式
-  orca-team sync [目标目录] [选项]     修改 team.yaml 后重新渲染（默认保留已有台账）
+  orca-team sync [目标目录] [选项]     修改 team.yaml 后重新渲染（支持 --setup-worktrees / --sync-bots / --setup-automations）
+  orca-team doctor [目标目录]          1 秒自助体检（查漏建 Bot / 漏锁模型 / SOUL / MEMORY / worktree / 定时任务）
   orca-team check [目标目录]           校验 team.yaml 合法性与多项目隔离边界
   orca-team audit [目标目录] [参数]    一键运行本项目只读链路与可控性体检
   orca-team memory [参数]              体检或通过官方 forget 永久清理 Bot 重复/过时记忆
@@ -482,7 +484,8 @@ ${c.bold("常用选项 (init):")}
 ${c.bold("示例:")}
   orca-team                                    # 6 步交互式向导
   orca-team init -y --preset lite              # 零交互按 lite 预设一键初始化
-  orca-team sync --sync-bots --setup-automations
+  orca-team sync --setup-worktrees --sync-bots --setup-automations
+  orca-team doctor
   orca-team audit --hours 24
   orca-team memory --audit-all
 `);
@@ -762,6 +765,7 @@ async function cmdInit(py, argv) {
   }
 
   let wizardAction = "render";
+  let setupWorktrees = Boolean(flags["setup-worktrees"]);
   let setupAutomations = Boolean(flags["setup-automations"]);
   let syncBots = Boolean(flags["sync-bots"]);
 
@@ -831,11 +835,13 @@ async function cmdInit(py, argv) {
     if (previewRes.status !== 0) process.exit(previewRes.status ?? 1);
 
     console.log();
+    setupWorktrees = await askConfirm("是否按开发线自动调用 Orca CLI 切出独立 worktree（已注册主仓时推荐选 Y）", false);
     setupAutomations = await askConfirm("是否同时幂等注册 Orca 原生零 Token 定时任务（若尚未建 Bot 建议选 N）", false);
   }
 
   const renderArgs = ["--config", teamYamlPath];
   if (flags.force) renderArgs.push("--force");
+  if (setupWorktrees) renderArgs.push("--setup-worktrees");
   if (syncBots) renderArgs.push("--sync-bots");
   if (setupAutomations) renderArgs.push("--setup-automations");
 
@@ -846,10 +852,11 @@ async function cmdInit(py, argv) {
   }
 
   console.log(`
-${c.green("└")}  ${c.green(c.bold("🎉 全部落盘完成！"))}接下来只需 2 步即可开工：
-   1. 按需微调 ${c.cyan("team.yaml")}，改完随时运行 ${c.cyan("orca-team sync")}（自动保留已有台账）；
-   2. 按 ${c.cyan("docs/orchestration/BOOTSTRAP-ORCA.md")} 在 Orca 建好 Bot 后，运行：
-      ${c.cyan("orca-team sync --sync-bots --setup-automations")}
+${c.green("└")}  ${c.green(c.bold("🎉 全部落盘完成！"))}接下来只需 3 步自助上线：
+   1. 按需补充 ${c.cyan("docs/orchestration/PROJECT-CONTEXT.md")}（本地端口/账号/特殊约束，重跑 sync 永不覆盖）；
+   2. 按 ${c.cyan("docs/orchestration/BOOTSTRAP-ORCA.md")} 在 Orca 建 Bot（SOUL 框留白、显式锁模型、上传 avatar.png），建完运行：
+      ${c.cyan("orca-team sync --setup-worktrees --sync-bots --setup-automations")}
+   3. 运行 ${c.cyan("orca-team doctor")} 1 秒红绿灯验收，确认全绿即可开工！
 `);
   return 0;
 }
@@ -868,10 +875,25 @@ function cmdSync(py, argv, checkOnly = false) {
   } else {
     if (flags["dry-run"]) args.push("--dry-run");
     if (flags.force) args.push("--force");
+    if (flags["setup-worktrees"]) args.push("--setup-worktrees");
     if (flags["sync-bots"]) args.push("--sync-bots");
     if (flags["setup-automations"]) args.push("--setup-automations");
   }
   const res = runPython(py, RENDER_SCRIPT, args);
+  return res.status ?? 1;
+}
+
+function cmdDoctor(py, argv) {
+  const { flags, positionals } = parseFlags(argv);
+  const targetDir = path.resolve(positionals[0] || process.cwd());
+  const configPath = path.resolve(flags.config || path.join(targetDir, "team.yaml"));
+  if (!fs.existsSync(configPath)) {
+    console.error(c.red(`未找到配置文件：${configPath}\n请先在项目目录运行：orca-team init`));
+    return 1;
+  }
+  const args = ["--config", configPath];
+  if (flags.strict) args.push("--strict");
+  const res = runPython(py, DOCTOR_SCRIPT, args);
   return res.status ?? 1;
 }
 
@@ -931,6 +953,9 @@ async function main() {
   }
   if (cmd === "check") {
     return cmdSync(py, rawArgs.slice(1), true);
+  }
+  if (cmd === "doctor") {
+    return cmdDoctor(py, rawArgs.slice(1));
   }
   if (cmd === "audit") {
     return cmdAudit(py, rawArgs.slice(1));

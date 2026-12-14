@@ -36,6 +36,7 @@ QUICKWINS_REL_PATH = "docs/开发计划/顺手微优化池.md"
 MUTABLE_LEDGER_PATHS = {
     "docs/orchestration/BACKLOG.md",
     "docs/orchestration/REGRESSION-SUITE.md",
+    "docs/orchestration/PROJECT-CONTEXT.md",
     QUICKWINS_REL_PATH,
 }
 
@@ -642,6 +643,28 @@ def render_regression_suite_md(cfg: dict[str, Any]) -> str:
 """
 
 
+def render_project_context_md(cfg: dict[str, Any]) -> str:
+    p = cfg["project"]
+    return f"""# {p['name']}（{p['brand']}）项目专属业务上下文
+
+> 本文件用于存放本项目特有的地址、测试账号、特殊工程约束与历史决策，**重跑 `orca-team sync` 时默认自动保留不覆盖**（仅 `--force` 才覆盖），所有 `{p['prefix']}*` Bot 冷启动必读。
+
+## 一、本地与测试环境
+- **本地服务地址 / 端口**：`（按需填写，如前端 http://localhost:8000 / 后端 http://localhost:9000）`
+- **本地服务启停规则**：`（如：由开发者手动热加载启动，Bot/Worker 严禁代为启停进程）`
+- **测试账号（仅限本地/测试环境，严禁放生产密钥）**：`（按需填写）`
+
+## 二、外部协作地址（仅只读查证）
+- **需求 / Bug 追踪表**：`（按需填写）`
+- **日志 / 观测平台**：`（按需填写）`
+
+## 三、项目特有工程与验收约定
+1. **测试范围约束**：`（如：后端按改动精确跑单测文件，避免跑超大集成套件）`
+2. **QA 实测工具要求**：`（如：playwright-mcp headless=false 可视化窗口 / 桌面 CDP 端口）`
+3. **跨分支协作提醒**：`（如：若同事也在主干分支提交修复，合入前必先 git fetch 核对差异）`
+"""
+
+
 def render_quickwins_md(cfg: dict[str, Any]) -> str:
     p = cfg["project"]
     bots = staff_by_key(cfg)
@@ -927,42 +950,51 @@ def render_bootstrap_md(cfg: dict[str, Any], target_root: Path) -> str:
 
     return f"""# {p['name']} Orca 团队上线引导（BOOTSTRAP-ORCA）
 
-## 第 1 步：在 Orca 桌面端手动创建分组与 Bot
+## 第 1 步：在 Orca 桌面端手动创建分组与 Bot（避坑 3 件事）
 
-> 说明：目前 Orca 官方 CLI 暂不提供 `bot create` / `group create` 子命令，需在 Orca 客户端界面完成建 Bot，后续人设同步与定时任务均可由 `orca-team` 一键完成。
+> 说明：目前 Orca 官方 CLI 暂不提供 `bot create` / `group create` 子命令，需在 Orca 客户端界面完成建 Bot；其余 worktree、正式 `SOUL.md` 灌入、零 Token 定时任务与全量体检全部由 `orca-team` 一键完成。
 
-1. 新建 Bot Group：`{p['group_name']}`。
-2. 按下表逐个创建同名 Bot（**名称必须严格包含隔离前缀 `{p['prefix']}`**），建议目录名与下表一致：
+1. 按需新建 Bot Group：`{p['group_name']}`。
+2. 按下表逐个新建 Bot，**务必核对 3 个避坑点**：
+   - **命名与目录一致**：名称必须严格带隔离前缀 `{p['prefix']}`，目录名与下表一致；
+   - **SOUL / Instruction 框留白即可**：**切勿把下方“冷启动聊天话术”贴进建 Bot 时的 SOUL/Instruction 框**（否则每轮对话都会重复触发只读初始化），建完后第 2 步会自动灌入正式 `SOUL.md`；
+   - **显式锁定模型 + 上传头像**：务必给每个 Bot 显式选定具体模型与 effort（尤其总控不要留空，防误吃高消耗默认模型），头像直接选对应目录下的 `avatar.png`。
 
 {chr(10).join(bot_list)}
 
-## 第 2 步：一键同步 `SOUL.md` 并开启项目隔离的零 Token 自动化
+## 第 2 步：1 条命令收口（自动切 worktree + 灌入正式 `SOUL.md` + 挂零 Token 定时任务）
 
-建好 Bot 后，在项目根目录执行一条命令即可完成人设同步与定时任务挂载：
+建好 Bot 后，在项目根目录执行：
 
 ```powershell
-orca-team sync --sync-bots --setup-automations
+orca-team sync --setup-worktrees --sync-bots --setup-automations
 ```
+
+- `--setup-worktrees`：按 `team.yaml` 的 `lines` 幂等调用 `orca worktree create` 切出各开发线独立目录（已存在自动跳过）；
+- `--sync-bots`：把正式干净的 `SOUL.md` 同步到 `~/.orca/bots/<folder>/SOUL.md`（不破坏已有 `MEMORY.md`）；
+- `--setup-automations`：幂等注册本项目专属的 5 分钟零 Token 看门狗 + 每日微优化池盘点。
 
 如需手动执行定时任务注册，可直接复制以下命令：
 
 {chr(10).join(cmd_blocks)}
 
-## 第 3 步：给每个 Bot 发冷启动激活话术（首轮读档确认）
+## 第 3 步：1 秒自检红绿灯（`orca-team doctor`）
 
-将下方模板发给对应 Bot（将 `<folder>` 替换为上表对应目录名）作为第一条消息，让各 Bot 读档并 2 句话确认边界即可正式开工：
-
-```text
-【冷启动初始化 · 请先读档再确认职责】
-请只读读取以下文档并将核心职责与红线同步到你的 SOUL.md 与 MEMORY.md（纯初始化，暂不派单/不改代码）：
-1. {p['repo_path']}/docs/orchestration/bot-profiles/<folder>/SOUL.md
-2. {p['repo_path']}/docs/orchestration/bot-profiles/<folder>/MEMORY.md
-3. {p['repo_path']}/docs/orchestration/README.md
-4. {p['repo_path']}/docs/orchestration/STAFF-BOTS.md（总控请改读 MANAGER.md）
-读完用 2 句话确认你的职责边界与协作红线即可。
+```powershell
+orca-team doctor
 ```
 
-## 第 4 步：日常体检与记忆卫生
+会自动检查：是否漏建 Bot、是否漏锁模型、是否未传头像、`SOUL.md` 是否已替换正式人设、`MEMORY.md` 是否已激活、worktree 是否齐全、两条零 Token 自动化是否已启用。
+
+## 第 4 步：在各 Bot 的【聊天框】发首轮激活消息（落 `MEMORY.md`）
+
+确认 `docs/orchestration/PROJECT-CONTEXT.md` 填好项目特有地址/账号/约束后，在每个 `MEMORY.md` 为空的 Bot **聊天窗口**发送下面 1 句话激活：
+
+```text
+请只读读取 {p['repo_path']}/docs/orchestration/PROJECT-CONTEXT.md 与你自己的 SOUL.md，将本项目核心职责与红线精炼记入你的 MEMORY.md（纯初始化，暂不派单/不改代码），完成后用 2 句话确认边界即可。
+```
+
+## 第 5 步：日常体检与记忆卫生
 
 - 链路与可控性只读体检：
   ```powershell
@@ -1008,6 +1040,87 @@ def sync_existing_bot_souls(cfg: dict[str, Any], target_root: Path, dry_run: boo
     print("  提示：MEMORY.md 不直接覆盖以免与 Orca 记忆历史打架；请用 sync_bot_memory.py 清理旧条目。")
 
 
+def setup_orca_worktrees(cfg: dict[str, Any], target_root: Path, dry_run: bool) -> None:
+    lines = cfg.get("lines") or []
+    if not lines:
+        return
+    p = cfg["project"]
+    repo_norm = p["repo_path"].replace("\\", "/").rstrip("/").lower()
+    base_branch = p["main_branch"]
+    print("\n=== 幂等初始化 Orca 开发线 Worktrees ===")
+
+    pending: list[dict[str, Any]] = []
+    for ln in lines:
+        wt_path = Path(ln["worktree"])
+        wt_norm = ln["worktree"].replace("\\", "/").rstrip("/").lower()
+        if wt_norm == repo_norm:
+            print(f"  [MAIN-REPO] {ln['name']} 共用主仓目录，无需新建 worktree")
+            continue
+        if wt_path.exists():
+            print(f"  [EXISTS] {ln['name']} -> {ln['worktree']}")
+            continue
+        pending.append(ln)
+
+    if not pending:
+        print("  所有开发线 worktree 均已就位。")
+        return
+
+    if dry_run:
+        for ln in pending:
+            wt_name = Path(ln["worktree"]).name or ln["branch"]
+            print(f"  [DRY-RUN] 将创建 worktree `{wt_name}` (分支 `{ln['branch']}` ← `{base_branch}`)")
+        return
+
+    orca_exe = find_orca_exe()
+    if not orca_exe:
+        print("  [WARN] 未检测到 orca CLI，跳过自动建 worktree。")
+        return
+
+    repo_id: str | None = None
+    try:
+        res = subprocess.run(
+            [orca_exe, "repo", "list", "--json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            payload = json.loads(res.stdout)
+            repos = (payload.get("result") or {}).get("repos") or payload.get("repos") or []
+            for r in repos:
+                rp = str(r.get("path") or "").replace("\\", "/").rstrip("/").lower()
+                if rp == repo_norm:
+                    repo_id = str(r.get("id"))
+                    break
+    except Exception as exc:
+        print(f"  [WARN] 查询 Orca 已注册仓库失败（{exc}）")
+
+    if not repo_id:
+        print(
+            f"  [WARN] 本机 Orca 尚未注册主仓 `{p['repo_path']}`，请先在 Orca 导入该项目"
+            f"（或运行 `orca repo add \"{p['repo_path']}\"`）后再执行 `--setup-worktrees`。"
+        )
+        return
+
+    for ln in pending:
+        wt_name = Path(ln["worktree"]).name or ln["branch"]
+        cmd = [
+            orca_exe, "worktree", "create",
+            "--repo", f"id:{repo_id}",
+            "--name", wt_name,
+            "--branch", ln["branch"],
+            "--base-branch", base_branch,
+            "--setup", "skip",
+            "--no-parent",
+            "--comment", f"{ln['name']}：{ln['scope'][:80]}",
+            "--json",
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        if proc.returncode == 0:
+            print(f"  [CREATED] {ln['name']} ({ln['branch']} ← {base_branch})")
+        else:
+            err = (proc.stderr or proc.stdout or "").strip()[:200]
+            print(f"  [ERROR] 创建 worktree 失败 {ln['name']}: {err}")
+
+
 def setup_orca_automations(cfg: dict[str, Any], target_root: Path, dry_run: bool) -> None:
     specs = build_automation_specs(cfg, target_root)
     print("\n=== 配置 Orca 原生零 Token 自动化 ===")
@@ -1033,7 +1146,15 @@ def setup_orca_automations(cfg: dict[str, Any], target_root: Path, dry_run: bool
         )
         if res.returncode == 0 and res.stdout.strip():
             payload = json.loads(res.stdout)
-            items = payload if isinstance(payload, list) else payload.get("automations") or payload.get("items") or []
+            if isinstance(payload, list):
+                items = payload
+            else:
+                items = (
+                    (payload.get("result") or {}).get("automations")
+                    or payload.get("automations")
+                    or payload.get("items")
+                    or []
+                )
             for it in items:
                 if isinstance(it, dict) and it.get("name"):
                     existing_names.add(str(it["name"]))
@@ -1074,6 +1195,7 @@ def build_render_plan(cfg: dict[str, Any], target_root: Path) -> dict[str, str]:
         "docs/orchestration/LINE-BOTS.md": render_line_bots_md(cfg),
         "docs/orchestration/BACKLOG.md": render_backlog_md(cfg),
         "docs/orchestration/REGRESSION-SUITE.md": render_regression_suite_md(cfg),
+        "docs/orchestration/PROJECT-CONTEXT.md": render_project_context_md(cfg),
         QUICKWINS_REL_PATH: render_quickwins_md(cfg),
         "docs/orchestration/scripts/orca-trace-audit.py": render_audit_script(cfg),
         "docs/orchestration/BOOTSTRAP-ORCA.md": render_bootstrap_md(cfg, target_root),
@@ -1095,6 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="仅预览变更清单，不写入任何文件")
     parser.add_argument("--force", action="store_true", help="强制覆盖已存在的动态台账（BACKLOG/微优化池/回归清单）")
     parser.add_argument("--sync-bots", action="store_true", help="将渲染后的 SOUL.md 同步到已存在的 ~/.orca/bots/<folder>/")
+    parser.add_argument("--setup-worktrees", action="store_true", help="按 team.yaml 的 lines 幂等调用 orca worktree create")
     parser.add_argument("--setup-automations", action="store_true", help="幂等创建项目隔离的 Orca 零 Token 自动化")
     args = parser.parse_args(argv)
 
@@ -1152,6 +1275,8 @@ def main(argv: list[str] | None = None) -> int:
     total_items = len(plan) + len(avatar_plan)
     print(f"\n汇总：新建 {created}，更新 {updated}，保留台账 {preserved}（共 {total_items} 项）")
 
+    if args.setup_worktrees:
+        setup_orca_worktrees(cfg, target_root, dry_run=args.dry_run)
     if args.sync_bots:
         sync_existing_bot_souls(cfg, target_root, dry_run=args.dry_run)
     if args.setup_automations:

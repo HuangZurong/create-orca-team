@@ -102,6 +102,7 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                         "docs/orchestration/LINE-BOTS.md",
                         "docs/orchestration/BACKLOG.md",
                         "docs/orchestration/REGRESSION-SUITE.md",
+                        "docs/orchestration/PROJECT-CONTEXT.md",
                         "docs/orchestration/BOOTSTRAP-ORCA.md",
                         "docs/orchestration/reports/.gitkeep",
                         "docs/orchestration/reports/evidence/.gitkeep",
@@ -193,18 +194,22 @@ class TestOrcaTeamTemplate(unittest.TestCase):
 
             backlog = out_dir / "docs/orchestration/BACKLOG.md"
             pool = out_dir / "docs/开发计划/顺手微优化池.md"
+            ctx = out_dir / "docs/orchestration/PROJECT-CONTEXT.md"
             backlog.write_text(backlog.read_text(encoding="utf-8") + "\n<!-- USER_CUSTOM_BACKLOG -->\n", encoding="utf-8")
             pool.write_text(pool.read_text(encoding="utf-8") + "\n<!-- USER_CUSTOM_POOL -->\n", encoding="utf-8")
+            ctx.write_text(ctx.read_text(encoding="utf-8") + "\n<!-- USER_CUSTOM_CTX -->\n", encoding="utf-8")
 
             r2 = run_py(RENDER_SCRIPT, "--config", str(preset_path), "--target", str(out_dir))
             self.assertEqual(r2.returncode, 0, msg=r2.stderr)
             self.assertIn("USER_CUSTOM_BACKLOG", backlog.read_text(encoding="utf-8"))
             self.assertIn("USER_CUSTOM_POOL", pool.read_text(encoding="utf-8"))
+            self.assertIn("USER_CUSTOM_CTX", ctx.read_text(encoding="utf-8"))
 
             r3 = run_py(RENDER_SCRIPT, "--config", str(preset_path), "--target", str(out_dir), "--force")
             self.assertEqual(r3.returncode, 0, msg=r3.stderr)
             self.assertNotIn("USER_CUSTOM_BACKLOG", backlog.read_text(encoding="utf-8"))
             self.assertNotIn("USER_CUSTOM_POOL", pool.read_text(encoding="utf-8"))
+            self.assertNotIn("USER_CUSTOM_CTX", ctx.read_text(encoding="utf-8"))
 
     def test_sync_bot_memory_variant_vs_exact_dup_protection(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -282,11 +287,20 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertIn("[CHECK OK]", r_chk.stdout)
 
             r_sync = subprocess.run(
-                ["node", str(cli), "sync", str(proj_dir), "--dry-run"],
+                ["node", str(cli), "sync", str(proj_dir), "--dry-run", "--setup-worktrees"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
             )
             self.assertEqual(r_sync.returncode, 0, msg=r_sync.stderr + r_sync.stdout)
             self.assertIn("[PRESERVE]", r_sync.stdout)
+            self.assertIn("幂等初始化 Orca 开发线 Worktrees", r_sync.stdout)
+
+            r_doc = subprocess.run(
+                ["node", str(cli), "doctor", str(proj_dir)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            self.assertEqual(r_doc.returncode, 0, msg=r_doc.stderr + r_doc.stdout)
+            self.assertIn("orca-team doctor", r_doc.stdout)
+            self.assertIn("体检结论", r_doc.stdout)
 
             r_audit = subprocess.run(
                 ["node", str(cli), "audit", str(proj_dir), "--quickwins-precheck"],
@@ -314,10 +328,11 @@ class TestOrcaTeamTemplate(unittest.TestCase):
                 "gateway", "Gateway", f"{Path(tmp).as_posix()}/shopflow-gateway", "master", "网关鉴权与路由", "pytest", "n",
                 # Step 5: qa=1 (web_or_cli), model, effort=1 (high), quietHours, forbiddenPaths, forbiddenCopy
                 "1", "gemini-4-neon", "1", "23:00-08:00", ".env, secrets/**", "内部代号",
-                # Step 6: choose 3 (edit Step 1!) -> tweak name/brand/slug/prefix/branch -> choose 1 (render) -> automations=n
+                # Step 6: choose 3 (edit Step 1!) -> tweak name/brand/slug/prefix/branch -> choose 1 (render) -> worktrees=n -> automations=n
                 "3",
                 "ShopFlowPro", "商流专业版", "shopflow", "【SF】", "main",
                 "1",
+                "n",
                 "n",
             ]) + "\n"
 
