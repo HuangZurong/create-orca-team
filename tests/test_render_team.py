@@ -365,6 +365,39 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertIn("后端线", line_doc)
             self.assertIn("【SF】Gateway", line_doc)
 
+    def test_research_role_renders_boundaries_dirs_and_avatar(self) -> None:
+        import yaml
+
+        cfg = yaml.safe_load((TEMPLATE_ROOT / "presets" / "lite.yaml").read_text(encoding="utf-8"))
+        cfg["staff_bots"].append(
+            {"key": "research", "folder": "mp-research", "name": "【MP】Research", "enabled": True}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "team.json"
+            cfg_path.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+            out_dir = Path(tmp) / "proj"
+            res = run_py(RENDER_SCRIPT, "--config", str(cfg_path), "--target", str(out_dir))
+            self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+
+            staff_txt = (out_dir / "docs/orchestration/STAFF-BOTS.md").read_text(encoding="utf-8")
+            self.assertIn("调研分析师", staff_txt)
+            self.assertIn("无来源不下结论", staff_txt)
+            self.assertIn("不可信数据", staff_txt)
+            self.assertIn("竞品调研 / 技术选型调研", (out_dir / "docs/orchestration/MANAGER.md").read_text(encoding="utf-8"))
+            self.assertTrue((out_dir / "docs/research/competitors/.gitkeep").exists())
+            self.assertTrue((out_dir / "docs/research/tech/.gitkeep").exists())
+            prof = out_dir / "docs/orchestration/bot-profiles/mp-research"
+            self.assertTrue((prof / "SOUL.md").exists())
+            self.assertTrue((prof / "avatar.png").exists())
+            self.assertIn("不替 PM / AT / 人类做产品或架构决策", (prof / "SOUL.md").read_text(encoding="utf-8"))
+
+        # Presets without research must NOT create docs/research
+        with tempfile.TemporaryDirectory() as tmp2:
+            out2 = Path(tmp2) / "proj"
+            r2 = run_py(RENDER_SCRIPT, "--config", str(TEMPLATE_ROOT / "presets" / "lite.yaml"), "--target", str(out2))
+            self.assertEqual(r2.returncode, 0, msg=r2.stderr)
+            self.assertFalse((out2 / "docs/research").exists())
+
     def test_no_private_project_leakage_in_template_repo(self) -> None:
         forbidden_tokens = [
             "cpolar.cn",
