@@ -65,7 +65,7 @@ const STAFF_CATALOG = [
   { value: "cr", label: "CR     （红队终审 · QA 实机确认后最终 1 次终审）" },
   { value: "qa", label: "QA     （黑盒验货 · 真实运行环境端到端截图留证）" },
   { value: "ops", label: "Ops    （发版基建 · 制品构建、公网验真与巡检）" },
-  { value: "research", label: "Research（调研分析师 · 竞品与技术选型调研，按需派单）" },
+  { value: "re", label: "RE（调研分析师 · 竞品与技术选型调研，按需派单）" },
 ];
 
 const QA_MODES = [

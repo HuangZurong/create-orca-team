@@ -370,7 +370,7 @@ class TestOrcaTeamTemplate(unittest.TestCase):
 
         cfg = yaml.safe_load((TEMPLATE_ROOT / "presets" / "lite.yaml").read_text(encoding="utf-8"))
         cfg["staff_bots"].append(
-            {"key": "research", "folder": "mp-research", "name": "【MP】Research", "enabled": True}
+            {"key": "re", "folder": "mp-re", "name": "【MP】RE", "enabled": True}
         )
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "team.json"
@@ -386,7 +386,7 @@ class TestOrcaTeamTemplate(unittest.TestCase):
             self.assertIn("竞品调研 / 技术选型调研", (out_dir / "docs/orchestration/MANAGER.md").read_text(encoding="utf-8"))
             self.assertTrue((out_dir / "docs/research/competitors/.gitkeep").exists())
             self.assertTrue((out_dir / "docs/research/tech/.gitkeep").exists())
-            prof = out_dir / "docs/orchestration/bot-profiles/mp-research"
+            prof = out_dir / "docs/orchestration/bot-profiles/mp-re"
             self.assertTrue((prof / "SOUL.md").exists())
             self.assertTrue((prof / "avatar.png").exists())
             self.assertIn("不替 PM / AT / 人类做产品或架构决策", (prof / "SOUL.md").read_text(encoding="utf-8"))

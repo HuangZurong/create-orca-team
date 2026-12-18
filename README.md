@@ -109,7 +109,7 @@ orca-team
 - `docs/开发计划/顺手微优化池.md` — 人类随时提小需求的零遗漏台账
 - `docs/orchestration/scripts/orca-trace-audit.py` — 按 `prefix` / `slug` / 精确路径完全隔离的只读审计与零 Token 看门狗预检脚本
 - `docs/orchestration/bot-profiles/<folder>/{SOUL.md,MEMORY.md,avatar.png}` — 各 Bot 专属人设、初始记忆与角色图标头像（内置 11 枚通用角色头像，一眼区分职责）
-- `docs/research/{competitors,tech}/` — 启用 `Research` 调研分析师时自动生成的竞品 / 技术调研报告目录
+- `docs/research/{competitors,tech}/` — 启用 `RE` 调研分析师时自动生成的竞品 / 技术调研报告目录
 
 ### 日常命令速查
 
@@ -132,7 +132,7 @@ orca-team memory --bot "【前缀】Manager" --match "过期关键词" --dry-run
 
 ```text
 create-orca-team/
-├─ assets/avatars/*.png                 # 11 枚通用角色头像（manager/pm/at/ui/cr/qa/ops/research/server/gateway/ai）
+├─ assets/avatars/*.png                 # 11 枚通用角色头像（manager/pm/at/ui/cr/qa/ops/re/server/gateway/ai）
 ├─ bin/orca-team.mjs                    # 零依赖 Node.js 6 步交互式 CLI 入口
 ├─ docs/GOVERNANCE-CORE.md              # 通用治理宪章（1A/2A/3A/4A + 6 条铁律）
 ├─ presets/{lite,standard,flagship}.yaml

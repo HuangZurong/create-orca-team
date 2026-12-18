@@ -28,7 +28,7 @@ ALL_STAFF_DEFS: list[tuple[str, str]] = [
     ("cr", "CR"),
     ("qa", "QA"),
     ("ops", "Ops"),
-    ("research", "Research"),
+    ("re", "RE"),
 ]
 
 
